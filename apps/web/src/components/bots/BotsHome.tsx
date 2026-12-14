@@ -7,6 +7,7 @@ import {
   isGatewayUrl,
   useBotsConnectionSettings,
 } from "~/bots/botsSettings";
+import { useBotsSnapshot, useBotsStore } from "~/bots/botsStore";
 import { PageEmptyState } from "../PageEmptyState";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -14,13 +15,15 @@ import { Label } from "../ui/label";
 
 export function BotsHome() {
   const [settings] = useBotsConnectionSettings();
+  const store = useBotsStore();
+  const usable = useBotsSnapshot(store, (s) => s.connection.status !== "refused") && !!settings;
   return (
     <div className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col items-center gap-10 overflow-y-auto px-5 py-12">
       <PageEmptyState
         icon={<BotIcon />}
-        title={settings ? <T>Pick a bot</T> : <T>Connect to your bots</T>}
+        title={usable ? <T>Pick a bot</T> : <T>Connect to your bots</T>}
         description={
-          settings ? (
+          usable ? (
             <T>Choose a bot on the left to see its conversations.</T>
           ) : (
             <T>Enter the gateway address and this device's token. They stay on this device.</T>

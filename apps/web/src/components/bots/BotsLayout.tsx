@@ -8,6 +8,7 @@ import { useBotsSnapshot, useBotsStore } from "~/bots/botsStore";
 import { isElectron } from "~/env";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { cn } from "~/lib/utils";
+import { markdownPlainText } from "../chat/timelineMinimapItems";
 import { RelativeTime } from "../RelativeTime";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -89,7 +90,7 @@ export function BotsLayout() {
           <RefusedNotice message={connection.message} onRetry={() => store?.reconnect()} />
         ) : null}
         <div className="flex min-h-0 min-w-0 flex-1">
-          {store ? (
+          {store && connection.status !== "refused" ? (
             <>
               <BotList hidden={botId !== undefined} />
               {botId ? (
@@ -315,7 +316,9 @@ function ConversationList({ botId, hidden }: { botId: string; hidden: boolean })
                 <UnreadBadge count={conversation.unreadCount} />
               </span>
               {conversation.lastMessage?.text ? (
-                <span className="min-w-0 truncate text-xs">{conversation.lastMessage.text}</span>
+                <span className="min-w-0 truncate text-xs">
+                  {markdownPlainText(conversation.lastMessage.text.slice(0, 300))}
+                </span>
               ) : null}
             </Link>
           ))
