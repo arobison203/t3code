@@ -1,39 +1,31 @@
-import type { Conversation } from "@garage/protocol";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
   BotIcon,
-  CircleCheckIcon,
   CircleDashedIcon,
+  EllipsisIcon,
   MessageCircleQuestionIcon,
   SettingsIcon,
   ShieldQuestionIcon,
   SquarePenIcon,
 } from "lucide-react";
-import { useEffect, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 
-import { conversationKey } from "~/bots/botsModel";
+import type { BotsSnapshot, ShownBot } from "~/bots/botsModel";
 import { useBotsConnectionSettings } from "~/bots/botsSettings";
-import { useBotsSnapshot, useBotsStore } from "~/bots/botsStore";
+import { useBotsSnapshot, useBotsStore, type BotsStore } from "~/bots/botsStore";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
 import { formatRelativeTime } from "~/timestampFormat";
 import { markdownPlainText } from "../chat/timelineMinimapItems";
-import { sidebarCardHeightRem } from "../sidebar/SidebarThreadRow";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useSidebarMobile } from "../ui/sidebar";
+import { BotAvatar } from "./BotAvatar";
 import { BotsConnectionDialog } from "./BotsConnectionDialog";
 
-const CARD_HEIGHT = `${sidebarCardHeightRem({
-  middleFolds: false,
-  bottomFolds: false,
-  titleLine: "middle",
-  reservesWrappedTitle: false,
-})}rem`;
-
-function useOpenConversation() {
+export function useOpenBotConversation() {
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   return (botId: string, conversationId: string) => {
@@ -42,7 +34,7 @@ function useOpenConversation() {
   };
 }
 
-/** Bot conversations, newest first, listed above the coding threads. */
+/** One row per bot, above the coding threads. */
 export function SidebarBotsBlock() {
   const gt = useGT();
   const [settings] = useBotsConnectionSettings();
@@ -50,8 +42,6 @@ export function SidebarBotsBlock() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const connection = useBotsSnapshot(store, (s) => s.connection);
   const bots = useBotsSnapshot(store, (s) => s.bots);
-  const conversationsByBot = useBotsSnapshot(store, (s) => s.conversations);
-  const open = useOpenConversation();
   const connected = connection.status === "open";
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the gateway for each bot's conversations once per connection
@@ -97,14 +87,9 @@ export function SidebarBotsBlock() {
     );
   }
 
-  const botName = new Map(bots?.map((bot) => [bot.id, bot.name]));
-  const conversations = Object.values(conversationsByBot)
-    .flatMap((list) => list ?? [])
-    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-
   return (
     <>
-      <li className="group/bots-header flex h-8 list-none items-center gap-2 ps-2 text-sidebar-muted-foreground text-xs font-medium">
+      <li className="flex h-8 list-none items-center gap-2 ps-2 text-sidebar-muted-foreground text-xs font-medium">
         <span className="min-w-0 truncate">
           <T>Bots</T>
         </span>
@@ -114,58 +99,21 @@ export function SidebarBotsBlock() {
             {connection.status === "reconnecting" ? <T>Reconnecting…</T> : <T>Connecting…</T>}
           </span>
         ) : null}
-        <span className="flex items-center">
-          {bots && bots.length > 0 ? (
-            <Menu>
-              <SharedTooltipTrigger
-                label={gt`New conversation`}
-                render={
-                  <MenuTrigger
-                    render={
-                      <Button
-                        size="icon-xs"
-                        variant="ghost-muted"
-                        aria-label={gt`New conversation`}
-                      />
-                    }
-                  >
-                    <SquarePenIcon />
-                  </MenuTrigger>
-                }
-              />
-              <MenuPopup align="end">
-                {bots.map((bot) => (
-                  <MenuItem key={bot.id} onClick={() => open(bot.id, "new")}>
-                    <BotIcon />
-                    {bot.name}
-                  </MenuItem>
-                ))}
-              </MenuPopup>
-            </Menu>
-          ) : null}
-          <SharedTooltipTrigger
-            label={gt`Bots connection`}
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={gt`Bots connection`}
-                onClick={() => setSettingsOpen(true)}
-              >
-                <SettingsIcon />
-              </Button>
-            }
-          />
-        </span>
-      </li>
-      {conversations.map((conversation) => (
-        <BotConversationCard
-          key={conversationKey({ botId: conversation.botId, conversationId: conversation.id })}
-          conversation={conversation}
-          botName={botName.get(conversation.botId) ?? conversation.botId}
-          onOpen={open}
+        <SharedTooltipTrigger
+          label={gt`Bots connection`}
+          render={
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={gt`Bots connection`}
+              onClick={() => setSettingsOpen(true)}
+            >
+              <SettingsIcon />
+            </Button>
+          }
         />
-      ))}
+      </li>
+      {store ? bots?.map((bot) => <BotRow key={bot.id} store={store} bot={bot} />) : null}
       <BlockDivider />
       {dialog}
     </>
@@ -184,145 +132,139 @@ function CompactTime({ timestamp }: { timestamp: string }) {
   return parts.suffix === null ? resolve(msg({ context: "relative time" })`now`) : parts.value;
 }
 
-function BotConversationCard({
-  conversation,
-  botName,
-  onOpen,
-}: {
-  conversation: Conversation;
-  botName: string;
-  onOpen: (botId: string, conversationId: string) => void;
-}) {
+/** What a bot waits on across its conversations, as a primitive so rows re-render only on change. */
+function botStatus(s: BotsSnapshot, botId: string): "approval" | "input" | "working" | null {
+  const prefix = `${botId}\u0000`;
+  const pending = (byKey: Readonly<Record<string, ReadonlyArray<{ readonly outcome: unknown }>>>) =>
+    Object.entries(byKey).some(
+      ([key, cards]) => key.startsWith(prefix) && cards.some((card) => card.outcome === null),
+    );
+  if (pending(s.approvals)) return "approval";
+  if (pending(s.questions)) return "input";
+  return Object.entries(s.activity).some(
+    ([key, activity]) => key.startsWith(prefix) && activity.state === "working",
+  )
+    ? "working"
+    : null;
+}
+
+function BotRow({ store, bot }: { store: BotsStore; bot: ShownBot }) {
   const gt = useGT();
-  const store = useBotsStore();
   const params = useParams({ strict: false });
-  const { botId, id } = conversation;
-  const key = conversationKey({ botId, conversationId: id });
-  const working = useBotsSnapshot(store, (s) => s.activity[key]?.state === "working");
-  const approval = useBotsSnapshot(
-    store,
-    (s) => s.approvals[key]?.some((card) => card.outcome === null) ?? false,
-  );
-  const question = useBotsSnapshot(
-    store,
-    (s) => s.questions[key]?.some((card) => card.outcome === null) ?? false,
-  );
-  const isActive = params.botId === botId && params.conversationId === id;
-  const unread = conversation.unreadCount > 0 && !isActive;
-  const status = working
-    ? {
-        label: gt({ context: "thread status" })`Working`,
-        Icon: CircleDashedIcon,
-        className: "text-info-foreground",
-      }
-    : approval
+  const open = useOpenBotConversation();
+  const latest = useBotsSnapshot(store, (s) => s.conversations[bot.id]?.[0]);
+  const status = useBotsSnapshot(store, (s) => botStatus(s, bot.id));
+  const isActive = params.botId === bot.id;
+  const unread = bot.unreadCount;
+  const shown =
+    status === "working"
       ? {
-          label: gt({ context: "thread status: needs approval" })`Approval`,
-          Icon: ShieldQuestionIcon,
-          className: "text-warning-foreground",
+          label: gt({ context: "thread status" })`Working`,
+          Icon: CircleDashedIcon,
+          className: "text-info-foreground",
         }
-      : question
+      : status === "approval"
         ? {
-            label: gt({ context: "thread status: needs user input" })`Input`,
-            Icon: MessageCircleQuestionIcon,
-            className: "text-indigo-600 dark:text-indigo-300",
+            label: gt({ context: "thread status: needs approval" })`Approval`,
+            Icon: ShieldQuestionIcon,
+            className: "text-warning-foreground",
           }
-        : unread
+        : status === "input"
           ? {
-              label: gt({ context: "a bot conversation with unread messages" })`New`,
-              Icon: CircleCheckIcon,
-              className: "text-success-foreground",
+              label: gt({ context: "thread status: needs user input" })`Input`,
+              Icon: MessageCircleQuestionIcon,
+              className: "text-indigo-600 dark:text-indigo-300",
             }
           : null;
-  const recede = !isActive && status === null;
-  const title = conversation.title || gt`Untitled`;
-  const preview = conversation.lastMessage
-    ? markdownPlainText(conversation.lastMessage.text.slice(0, 300))
-    : "";
+  const last = latest?.lastMessage;
+  const lastText = last ? markdownPlainText(last.text.slice(0, 300)) : "";
+  const preview = last?.role === "user" ? gt`You: ${{ text: lastText }}` : lastText;
+  const openLatest = () =>
+    void store
+      .ensureConversations(bot.id)
+      .then(() => open(bot.id, store.getSnapshot().conversations[bot.id]?.[0]?.id ?? "new"));
   const handleKeyDown = (event: KeyboardEvent) => {
     if ((event.target as HTMLElement).closest("button")) return;
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      onOpen(botId, id);
+      openLatest();
     }
   };
+  const labels = [bot.name, shown?.label, unread > 0 ? gt`${{ count: unread }} unread` : null];
 
   return (
     <li className="list-none py-0.5">
       <div
         role="button"
         tabIndex={0}
-        data-sidebar-row={`bot:${key}`}
-        aria-label={status ? `${botName}, ${title}, ${status.label}` : `${botName}, ${title}`}
+        data-sidebar-row={`bot:${bot.id}`}
+        aria-label={labels.filter(Boolean).join(", ")}
         aria-current={isActive ? "page" : undefined}
         className={cn(
-          "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "group/sidebar-row relative flex w-full cursor-pointer items-center gap-2.5 rounded-md px-(--sidebar-row-content-inset) py-1.5 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           isActive
             ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
-            : recede
-              ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-              : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
+            : "text-sidebar-foreground hover:bg-sidebar-row-hover",
         )}
-        onClick={() => onOpen(botId, id)}
+        onClick={openLatest}
         onKeyDown={handleKeyDown}
       >
-        <div
-          className="relative z-10 h-(--sidebar-card-height) px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)"
-          style={{ "--sidebar-card-height": CARD_HEIGHT } as CSSProperties}
-        >
+        <BotAvatar bot={bot} className="size-8 text-sm" />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex h-5 min-w-0 items-center gap-1.5">
-            <BotIcon aria-hidden className="size-4 shrink-0 text-icon-muted" />
-            <span className="min-w-0 flex-1 truncate text-xs font-medium text-secondary-label">
-              {botName}
-            </span>
-            <span className="relative ml-auto flex h-5 shrink-0 items-stretch justify-end text-xs">
-              <span className="pointer-events-none flex items-center self-center tabular-nums text-secondary-label group-has-[:focus-visible]/sidebar-row:absolute group-has-[:focus-visible]/sidebar-row:right-0 group-has-[:focus-visible]/sidebar-row:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0">
-                {status ? (
+            <span className="min-w-0 flex-1 truncate text-sm font-medium">{bot.name}</span>
+            <span className="relative flex h-5 shrink-0 items-center text-xs">
+              <span className="flex items-center tabular-nums text-secondary-label group-has-[:focus-visible]/sidebar-row:invisible group-any-hover/sidebar-row:invisible">
+                {shown ? (
                   <span
-                    className={cn("inline-flex items-center gap-1 font-medium", status.className)}
+                    className={cn("inline-flex items-center gap-1 font-medium", shown.className)}
                   >
-                    <status.Icon aria-hidden className="size-4 shrink-0" />
-                    {status.label}
+                    <shown.Icon aria-hidden className="size-3.5 shrink-0" />
+                    {shown.label}
                   </span>
-                ) : (
-                  <CompactTime timestamp={conversation.updatedAt} />
-                )}
+                ) : latest ? (
+                  <CompactTime timestamp={latest.updatedAt} />
+                ) : null}
               </span>
-              <span className="pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100">
-                <SharedTooltipTrigger
-                  side="right"
-                  label={gt`New conversation with ${{ botName }}`}
-                  render={
-                    <button
-                      type="button"
-                      aria-label={gt`New conversation with ${{ botName }}`}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onOpen(botId, "new");
-                      }}
-                      className="-mr-1 inline-flex cursor-pointer items-center rounded-md bg-transparent px-1.5 text-muted-foreground hover:text-foreground"
-                    >
-                      <SquarePenIcon className="size-3.5" />
-                    </button>
-                  }
-                />
+              <span className="absolute inset-y-0 right-0 flex items-center opacity-0 has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:opacity-100">
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        className="-me-1"
+                        aria-label={gt`${{ name: bot.name }} actions`}
+                        onClick={(event) => event.stopPropagation()}
+                      />
+                    }
+                  >
+                    <EllipsisIcon />
+                  </MenuTrigger>
+                  <MenuPopup align="end">
+                    <MenuItem onClick={() => open(bot.id, "new")}>
+                      <SquarePenIcon />
+                      <T>New conversation</T>
+                    </MenuItem>
+                  </MenuPopup>
+                </Menu>
               </span>
             </span>
           </div>
-          <div className="mt-1 flex h-5 min-w-0 items-center">
+          <div className="flex h-4 min-w-0 items-center gap-2 text-xs">
             <span
               className={cn(
-                "min-w-0 truncate text-start text-sm",
-                recede
-                  ? "font-normal text-sidebar-foreground/75 group-hover/sidebar-row:text-sidebar-foreground"
-                  : "font-medium text-sidebar-foreground",
+                "min-w-0 flex-1 truncate",
+                unread > 0 ? "text-sidebar-foreground" : "text-secondary-label",
               )}
             >
-              {title}
+              {preview}
             </span>
-          </div>
-          <div className="mt-0.5 flex min-h-4 min-w-0 items-center text-secondary-label text-xs">
-            <span className="min-w-0 truncate">{preview}</span>
+            {unread > 0 ? (
+              <span className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 font-medium text-2xs text-primary-foreground tabular-nums">
+                {unread > 99 ? "99+" : unread}
+              </span>
+            ) : null}
           </div>
         </div>
       </div>

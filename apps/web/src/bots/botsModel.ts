@@ -31,21 +31,29 @@ interface ConversationView {
   readonly loading: "latest" | "older" | null;
 }
 
+/** `avatar` is a data URL from the bot's Hermes profile, on gateways that send one. */
+export type ShownBot = Bot & { readonly avatar?: string | null };
+
+/** `since` is when this window saw the turn start. */
+export interface ShownActivity {
+  readonly state: ActivityState;
+  readonly status: string | null;
+  readonly since: string | null;
+}
+
 export type BotsConnection =
   | { readonly status: "idle" | "connecting" | "open" | "reconnecting" }
   | { readonly status: "refused"; readonly message: string | null };
 
 export interface BotsSnapshot {
   readonly connection: BotsConnection;
-  readonly bots: ReadonlyArray<Bot> | null;
+  readonly bots: ReadonlyArray<ShownBot> | null;
   readonly conversations: Readonly<Record<string, ReadonlyArray<Conversation> | null>>;
   /** These four are keyed by `conversationKey`. */
   readonly views: Readonly<Record<string, ConversationView>>;
   readonly approvals: Readonly<Record<string, ReadonlyArray<ShownApproval>>>;
   readonly questions: Readonly<Record<string, ReadonlyArray<ShownQuestion>>>;
-  readonly activity: Readonly<
-    Record<string, { readonly state: ActivityState; readonly status: string | null }>
-  >;
+  readonly activity: Readonly<Record<string, ShownActivity>>;
   /** Keyed by "bots", `conversationsLoad(botId)` or `historyLoad(ref)`. */
   readonly loadErrors: Readonly<Record<string, string>>;
 }
@@ -85,10 +93,20 @@ export function activityFrom(
   for (const conversation of conversations) {
     const key = conversationKey({ botId: conversation.botId, conversationId: conversation.id });
     if (next[key]?.state !== conversation.activity) {
-      next[key] = { state: conversation.activity, status: null };
+      next[key] = activityAfter(next[key], conversation.activity, null);
     }
   }
   return next;
+}
+
+function activityAfter(
+  previous: ShownActivity | undefined,
+  state: ActivityState,
+  status: string | null,
+): ShownActivity {
+  if (state === "idle") return { state, status, since: null };
+  const since = previous?.state === "working" ? previous.since : new Date().toISOString();
+  return { state, status, since };
 }
 
 function upsertById<T extends { readonly id: string }>(
@@ -212,10 +230,14 @@ export function applyEvent(snapshot: BotsSnapshot, frame: EventFrame): BotsSnaps
       };
     }
     case "activity": {
+      const key = conversationKey(frame.data);
       const { state, status } = frame.data;
       return {
         ...snapshot,
-        activity: { ...snapshot.activity, [conversationKey(frame.data)]: { state, status } },
+        activity: {
+          ...snapshot.activity,
+          [key]: activityAfter(snapshot.activity[key], state, status),
+        },
       };
     }
     case "approval.requested":
