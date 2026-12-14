@@ -2,7 +2,13 @@ import {
   createClient,
   RequestError,
   type ApprovalChoice,
+  type Attachment,
+  type AttachmentUpload,
   type GarageClient,
+  type Message,
+  type ModelRef,
+  type Notify,
+  type NotifyRule,
   type Op,
   type Params,
   type QuestionAnswer,
@@ -40,6 +46,29 @@ const CONVERSATION_PAGE = 200;
 // Moving between pages unmounts one subscriber before the next mounts; keep the socket across it.
 const DISCONNECT_GRACE_MS = 5_000;
 
+function toUpload(file: File): Promise<AttachmentUpload> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result);
+      resolve({
+        name: file.name,
+        mimeType: file.type || "application/octet-stream",
+        data: dataUrl.slice(dataUrl.indexOf(",") + 1),
+      });
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+function base64Blob(data: string, mimeType: string): Blob {
+  const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+  return new Blob([bytes], { type: mimeType });
+}
+
+export type BotNotification = { readonly message: Message; readonly notify: Notify };
+
 function createBotsStore(settings: BotsConnectionSettings) {
   let snapshot = EMPTY_BOTS_SNAPSHOT;
   const listeners = new Set<() => void>();
@@ -50,6 +79,10 @@ function createBotsStore(settings: BotsConnectionSettings) {
   // Per conversation, the message last marked read. The gateway can keep a count above zero for a
   // message not shown yet; without this, every count update would send the same read.mark again.
   const markedRead = new Map<string, string>();
+  const notifyListeners = new Set<(notification: BotNotification) => void>();
+  // Files of sends not yet stored, by clientMessageId, so a retry sends them again.
+  const pendingUploads = new Map<string, ReadonlyArray<AttachmentUpload>>();
+  const attachmentLoads = new Map<string, Promise<string>>();
 
   const update = (change: (current: BotsSnapshot) => BotsSnapshot) => {
     const next = change(snapshot);
@@ -79,8 +112,25 @@ function createBotsStore(settings: BotsConnectionSettings) {
     const setMessage = (next: ShownMessage) =>
       update((s) => updateMessages(s, ref, (messages) => upsertMessage(messages, next)));
     setMessage({ ...message, status: "sending" });
-    request("message.send", { ...ref, clientMessageId, text: message.text }).then(
-      (result) => setMessage({ ...result.message, status: "final" }),
+    const uploads = pendingUploads.get(clientMessageId) ?? [];
+    request("message.send", {
+      ...ref,
+      clientMessageId,
+      text: message.text,
+      ...(uploads.length > 0 ? { attachments: [...uploads] } : {}),
+    }).then(
+      (result) => {
+        pendingUploads.delete(clientMessageId);
+        // The stored copies get new ids; their bytes are the ones already shown.
+        const urls = Object.fromEntries(
+          result.message.attachments.flatMap((attachment, index) => {
+            const url = snapshot.attachmentUrls[message.attachments[index]?.id ?? ""];
+            return url ? [[attachment.id, url]] : [];
+          }),
+        );
+        update((s) => ({ ...s, attachmentUrls: { ...s.attachmentUrls, ...urls } }));
+        setMessage({ ...result.message, status: "final" });
+      },
       () =>
         update((s) =>
           updateMessages(s, ref, (messages) =>
@@ -95,8 +145,20 @@ function createBotsStore(settings: BotsConnectionSettings) {
     );
   };
 
-  const send = (ref: ConversationRef, text: string) => {
+  /** Rejects when a file can't be read, before anything is shown. */
+  const send = async (ref: ConversationRef, text: string, files: ReadonlyArray<File> = []) => {
     const clientMessageId = randomUUID();
+    pendingUploads.set(clientMessageId, await Promise.all(files.map(toUpload)));
+    const attachments: Attachment[] = files.map((file, index) => ({
+      id: `local:${clientMessageId}:${index}`,
+      name: file.name,
+      mimeType: file.type || "application/octet-stream",
+      size: file.size,
+    }));
+    const urls = Object.fromEntries(
+      attachments.map((attachment, index) => [attachment.id, URL.createObjectURL(files[index]!)]),
+    );
+    update((s) => ({ ...s, attachmentUrls: { ...s.attachmentUrls, ...urls } }));
     dispatch(ref, {
       id: `local:${clientMessageId}`,
       botId: ref.botId,
@@ -104,6 +166,7 @@ function createBotsStore(settings: BotsConnectionSettings) {
       role: "user",
       source: "chat",
       text,
+      attachments,
       createdAt: new Date().toISOString(),
       clientMessageId,
       status: "sending",
@@ -120,14 +183,27 @@ function createBotsStore(settings: BotsConnectionSettings) {
         const cards = await request("cards.list", {});
         update((s) => applyPendingCards(s, cards));
       }),
+      once("rules", async () => {
+        const { rules } = await request("notify.rules.get", {});
+        update((s) => ({ ...s, rules }));
+      }),
     ]);
   };
+
+  const setCurrentModel = (ref: ConversationRef, current: ModelRef) =>
+    update((s) => {
+      const key = conversationKey(ref);
+      const providers = s.models[key]?.providers ?? null;
+      return { ...s, models: { ...s.models, [key]: { current, providers } } };
+    });
 
   const stop = () => {
     client?.close();
     client = null;
     requested.clear();
     markedRead.clear();
+    attachmentLoads.clear();
+    for (const url of Object.values(snapshot.attachmentUrls)) URL.revokeObjectURL(url);
   };
 
   const start = () => {
@@ -155,7 +231,12 @@ function createBotsStore(settings: BotsConnectionSettings) {
       void ensureBots();
     });
     current.on("event", (frame) => {
-      if (client === current) update((s) => applyEvent(s, frame));
+      if (client !== current) return;
+      update((s) => applyEvent(s, frame));
+      if (frame.event === "message" && frame.data.notify) {
+        const notification = { message: frame.data.message, notify: frame.data.notify };
+        for (const listener of notifyListeners) listener(notification);
+      }
     });
     current.connect();
   };
@@ -218,8 +299,9 @@ function createBotsStore(settings: BotsConnectionSettings) {
       }
     },
     /** Creates a conversation, sends its first message and returns its id. */
-    startConversation: async (botId: string, text: string) => {
-      const title = text.split("\n", 1)[0]!.trim().slice(0, 80);
+    startConversation: async (botId: string, text: string, files: ReadonlyArray<File>) => {
+      const title =
+        text.split("\n", 1)[0]!.trim().slice(0, 80) || (files[0]?.name.slice(0, 80) ?? "");
       const { conversation } = await request("conversations.create", { botId, title });
       const ref = { botId, conversationId: conversation.id };
       // Nothing to fetch yet, and a fetch could race the first message.
@@ -237,7 +319,7 @@ function createBotsStore(settings: BotsConnectionSettings) {
           views: { ...s.views, [conversationKey(ref)]: EMPTY_VIEW },
         };
       });
-      send(ref, text);
+      await send(ref, text, files);
       return conversation.id;
     },
     send,
@@ -283,6 +365,53 @@ function createBotsStore(settings: BotsConnectionSettings) {
           console.warn("[bots] read.mark failed", error);
         },
       );
+    },
+    ensureModel: (ref: ConversationRef) =>
+      once(`model:${conversationKey(ref)}`, async () => {
+        const result = await request("model.get", ref);
+        update((s) => ({ ...s, models: { ...s.models, [conversationKey(ref)]: result } }));
+      }),
+    /** Shows the pick at once; the `model` event that follows says what Hermes switched to. */
+    setModel: async (ref: ConversationRef, next: ModelRef) => {
+      const previous = snapshot.models[conversationKey(ref)]?.current;
+      setCurrentModel(ref, next);
+      try {
+        await request("model.set", { ...ref, ...next });
+      } catch (error) {
+        if (previous) setCurrentModel(ref, previous);
+        throw error;
+      }
+    },
+    setRules: async (rules: ReadonlyArray<NotifyRule>) => {
+      const previous = snapshot.rules;
+      update((s) => ({ ...s, rules }));
+      try {
+        const result = await request("notify.rules.set", { rules: [...rules] });
+        update((s) => ({ ...s, rules: result.rules }));
+      } catch (error) {
+        update((s) => ({ ...s, rules: previous }));
+        throw error;
+      }
+    },
+    /** An object URL for the attachment's bytes, fetched once per connection. */
+    attachmentUrl: (attachmentId: string): Promise<string> => {
+      const known = snapshot.attachmentUrls[attachmentId];
+      if (known) return Promise.resolve(known);
+      let load = attachmentLoads.get(attachmentId);
+      if (!load) {
+        load = request("attachment.get", { attachmentId }).then(({ attachment, data }) => {
+          const url = URL.createObjectURL(base64Blob(data, attachment.mimeType));
+          update((s) => ({ ...s, attachmentUrls: { ...s.attachmentUrls, [attachmentId]: url } }));
+          return url;
+        });
+        load.catch(() => attachmentLoads.delete(attachmentId));
+        attachmentLoads.set(attachmentId, load);
+      }
+      return load;
+    },
+    onNotify: (listener: (notification: BotNotification) => void) => {
+      notifyListeners.add(listener);
+      return () => void notifyListeners.delete(listener);
     },
     /** After a refusal the client stops for good; this starts a new one. */
     reconnect: () => {

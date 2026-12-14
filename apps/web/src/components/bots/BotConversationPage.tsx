@@ -1,13 +1,16 @@
 import type { Conversation } from "@garage/protocol";
 import { T, useGT, Var } from "gt-react";
-import { BotIcon, ChevronDownIcon, SettingsIcon, SquarePenIcon } from "lucide-react";
-import { useState } from "react";
+import * as Schema from "effect/Schema";
+import { BotIcon, ChevronDownIcon, SquarePenIcon } from "lucide-react";
 
+import { conversationKey } from "~/bots/botsModel";
 import { useBotsConnectionSettings } from "~/bots/botsSettings";
 import { useBotsSnapshot, useBotsStore } from "~/bots/botsStore";
 import { isElectron } from "~/env";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { textDirection } from "~/textDirection";
+import { PanelLayoutControls } from "../chat/PanelLayoutControls";
 import { PageEmptyState } from "../PageEmptyState";
 import { Button } from "../ui/button";
 import {
@@ -30,10 +33,12 @@ import {
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { BotAvatar } from "./BotAvatar";
 import { BotConversationView } from "./BotConversationView";
-import { BotsConnectionDialog } from "./BotsConnectionDialog";
+import { BotDetailsPanel } from "./BotDetailsPanel";
+import { BotsSettingsMenu } from "./BotsSettingsMenu";
 import { useOpenBotConversation } from "./SidebarBotsBlock";
 
 const NO_CONVERSATIONS: ReadonlyArray<Conversation> = [];
+const DETAILS_OPEN_KEY = "garage:bots-details-open:v1";
 
 /** `conversationId` "new" is a conversation the first message will create. */
 export function BotConversationPage({
@@ -47,8 +52,11 @@ export function BotConversationPage({
   const [settings] = useBotsConnectionSettings();
   const store = useBotsStore();
   const open = useOpenBotConversation();
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useLocalStorage(DETAILS_OPEN_KEY, false, Schema.Boolean);
   const isNew = conversationId === "new";
+  const key = conversationKey({ botId, conversationId });
+  const model = useBotsSnapshot(store, (s) => s.models[key]);
+  const messageCount = useBotsSnapshot(store, (s) => s.views[key]?.messages.length ?? null);
   const bot = useBotsSnapshot(store, (s) => s.bots?.find((b) => b.id === botId));
   const botName = bot?.name ?? botId;
   const conversations = useBotsSnapshot(store, (s) => s.conversations[botId]) ?? NO_CONVERSATIONS;
@@ -147,37 +155,56 @@ export function BotConversationPage({
               </Button>
             }
           />
-          <SharedTooltipTrigger
-            label={gt`Bots connection`}
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={gt`Bots connection`}
-                onClick={() => setSettingsOpen(true)}
-              >
-                <SettingsIcon />
-              </Button>
-            }
-          />
-        </WorkspacePageHeader>
-        {settings ? (
-          <BotConversationView
-            key={`${botId}/${conversationId}`}
-            botId={botId}
-            conversationId={conversationId}
-          />
-        ) : (
-          <div className="flex min-h-0 flex-1 items-center justify-center px-5">
-            <PageEmptyState
-              icon={<BotIcon />}
-              title={<T>Connect your bots</T>}
-              description={<T>Enter the gateway address and this device's token first.</T>}
+          <BotsSettingsMenu variant="ghost" />
+          <div
+            className="flex items-center [-webkit-app-region:no-drag]"
+            data-workspace-titlebar-controls
+          >
+            <PanelLayoutControls
+              showThreadPanelControl={false}
+              showTerminalControl={false}
+              terminalAvailable={false}
+              terminalOpen={false}
+              terminalShortcutLabel={null}
+              threadPanelOpen={false}
+              threadPanelPresentation="inline"
+              threadPanelShortcutLabel={null}
+              onToggleThreadPanel={() => undefined}
+              rightPanelAvailable={settings !== null}
+              rightPanelOpen={detailsOpen}
+              rightPanelShortcutLabel={null}
+              onToggleTerminal={() => undefined}
+              onToggleRightPanel={() => setDetailsOpen(!detailsOpen)}
             />
           </div>
-        )}
+        </WorkspacePageHeader>
+        <div className="relative flex min-h-0 flex-1">
+          {settings ? (
+            <BotConversationView
+              key={`${botId}/${conversationId}`}
+              botId={botId}
+              conversationId={conversationId}
+            />
+          ) : (
+            <div className="flex min-h-0 flex-1 items-center justify-center px-5">
+              <PageEmptyState
+                icon={<BotIcon />}
+                title={<T>Connect your bots</T>}
+                description={<T>Enter the gateway address and this device's token first.</T>}
+              />
+            </div>
+          )}
+          {settings && detailsOpen ? (
+            <BotDetailsPanel
+              bot={bot ?? { id: botId, name: botName, avatar: null }}
+              model={model}
+              title={title}
+              conversationCount={conversations.length}
+              messageCount={isNew ? null : messageCount}
+            />
+          ) : null}
+        </div>
       </div>
-      <BotsConnectionDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
     </SidebarInset>
   );
 }

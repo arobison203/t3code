@@ -1,4 +1,10 @@
-import type { ApprovalCard, ApprovalChoice, QuestionAnswer, QuestionCard } from "@garage/protocol";
+import type {
+  ApprovalCard,
+  ApprovalChoice,
+  Attachment,
+  QuestionAnswer,
+  QuestionCard,
+} from "@garage/protocol";
 import type { ThreadPendingUserInput } from "@t3tools/client-runtime/state/thread-requests";
 import type { PendingUserInputAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import {
@@ -13,6 +19,7 @@ import { msg } from "gt-react";
 import type { ShownMessage } from "~/bots/botsModel";
 import type { MessageResolver } from "~/i18n/messages";
 import type { PendingApproval, TimelineEntry } from "~/session-logic";
+import type { ChatAttachment } from "~/types";
 
 const APPROVAL_DECISIONS = {
   once: "accept",
@@ -78,6 +85,18 @@ export function questionAnswerFor(
   return { kind: "choices", indices: values.map(Number) };
 }
 
+/** Images show once their bytes are fetched into `urls`; other files download on demand. */
+export function chatAttachmentFor(
+  attachment: Attachment,
+  urls: Readonly<Record<string, string>>,
+): ChatAttachment {
+  const { id, name, mimeType, size } = attachment;
+  const previewUrl = urls[id];
+  return mimeType.startsWith("image/")
+    ? { type: "image", id, name, mimeType, sizeBytes: size, ...(previewUrl ? { previewUrl } : {}) }
+    : { type: "file", id, name, mimeType, sizeBytes: size };
+}
+
 const SCHEDULED = msg({ context: "a bot message a scheduled job sent" })`Scheduled result`;
 
 /**
@@ -87,6 +106,7 @@ const SCHEDULED = msg({ context: "a bot message a scheduled job sent" })`Schedul
  */
 export function timelineEntriesFor(
   messages: ReadonlyArray<ShownMessage>,
+  attachmentUrls: Readonly<Record<string, string>>,
   resolve: MessageResolver,
 ): ReadonlyArray<TimelineEntry> {
   let runId: RunId | null = null;
@@ -110,6 +130,9 @@ export function timelineEntriesFor(
         id: MessageId.make(id),
         role: message.role,
         text,
+        attachments: message.attachments.map((attachment) =>
+          chatAttachmentFor(attachment, attachmentUrls),
+        ),
         runId,
         streaming: message.status === "streaming",
         createdAt,

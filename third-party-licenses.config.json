@@ -242,14 +242,6 @@
   ],
   "packageOverrides": [
     {
-      "name": "@garage/protocol",
-      "sourceUrl": "https://github.com/arobison203/garage/tree/main/protocol",
-      "generatedNotice": {
-        "licenseId": "MIT",
-        "copyrights": ["Copyright (c) 2026 arobison203"]
-      }
-    },
-    {
       "name": "entities",
       "version": "8.1.0",
       "license": "BSD-2-Clause",

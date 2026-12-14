@@ -11,7 +11,7 @@ import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thr
 import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
-import { type ChatMessage } from "../../types";
+import { type ChatMessage, isFileAttachment, isImageAttachment } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
 import { GitForkIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
@@ -31,6 +31,9 @@ import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { AttachmentImage } from "../media/AttachmentImage";
+import { buildExpandedImagePreview } from "./ExpandedImagePreview";
+import { UserFileCards } from "./TimelineUserMessageRow";
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -42,8 +45,13 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   );
   const text = liveText ?? row.message.text;
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
+  const images = (row.message.attachments ?? []).filter(isImageAttachment);
+  const files = (row.message.attachments ?? []).filter(isFileAttachment);
   const messageText =
-    !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
+    !row.message.streaming &&
+    !row.suppressEmptyResponse &&
+    images.length + files.length === 0 &&
+    text.trim().length === 0
       ? gt`(empty response)`
       : text;
 
@@ -91,6 +99,42 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             />
           </AssistantCitationSource>
         </div>
+        {images.length + files.length > 0 ? (
+          <div className="mt-2 flex flex-col items-start gap-2">
+            {images.map((image) =>
+              image.previewUrl ? (
+                <button
+                  key={image.id}
+                  type="button"
+                  className="cursor-zoom-in overflow-hidden rounded-2xl"
+                  aria-label={gt`Preview ${{ label: image.name }}`}
+                  onClick={() => {
+                    const preview = buildExpandedImagePreview(images, image.id);
+                    if (preview) ctx.onImageExpand(preview);
+                  }}
+                >
+                  <AttachmentImage
+                    name={image.name}
+                    mimeType={image.mimeType}
+                    src={image.previewUrl}
+                    alt={image.name}
+                    decoding="async"
+                    loading="lazy"
+                    className="block h-48 w-auto min-w-24 max-w-full object-contain"
+                  />
+                </button>
+              ) : (
+                <div
+                  key={image.id}
+                  className="flex h-48 w-64 max-w-full items-center justify-center rounded-2xl bg-message text-2xs text-muted-foreground"
+                >
+                  {image.name}
+                </div>
+              ),
+            )}
+            <UserFileCards files={files} copyMarkdownFor={() => undefined} />
+          </div>
+        ) : null}
         {!row.showAssistantMeta &&
         !row.assistantMetaBelow &&
         row.projectedItem?.item.status === "interrupted" ? (

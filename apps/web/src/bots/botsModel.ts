@@ -7,6 +7,9 @@ import {
   type Conversation,
   type EventFrame,
   type Message,
+  type ModelProvider,
+  type ModelRef,
+  type NotifyRule,
   type QuestionCard,
   type QuestionOutcome,
 } from "@garage/protocol";
@@ -31,8 +34,11 @@ interface ConversationView {
   readonly loading: "latest" | "older" | null;
 }
 
-/** `avatar` is a data URL from the bot's Hermes profile, on gateways that send one. */
-export type ShownBot = Bot & { readonly avatar?: string | null };
+/** `providers` is null until `model.get` answers; a `model` event moves only `current`. */
+export interface ShownModel {
+  readonly current: ModelRef;
+  readonly providers: ReadonlyArray<ModelProvider> | null;
+}
 
 /** `since` is when this window saw the turn start. */
 export interface ShownActivity {
@@ -47,13 +53,17 @@ export type BotsConnection =
 
 export interface BotsSnapshot {
   readonly connection: BotsConnection;
-  readonly bots: ReadonlyArray<ShownBot> | null;
+  readonly bots: ReadonlyArray<Bot> | null;
   readonly conversations: Readonly<Record<string, ReadonlyArray<Conversation> | null>>;
-  /** These four are keyed by `conversationKey`. */
+  /** These five are keyed by `conversationKey`. */
   readonly views: Readonly<Record<string, ConversationView>>;
   readonly approvals: Readonly<Record<string, ReadonlyArray<ShownApproval>>>;
   readonly questions: Readonly<Record<string, ReadonlyArray<ShownQuestion>>>;
   readonly activity: Readonly<Record<string, ShownActivity>>;
+  readonly models: Readonly<Record<string, ShownModel>>;
+  readonly rules: ReadonlyArray<NotifyRule> | null;
+  /** Object URLs of attachment bytes fetched or sent, by attachment id. */
+  readonly attachmentUrls: Readonly<Record<string, string>>;
   /** Keyed by "bots", `conversationsLoad(botId)` or `historyLoad(ref)`. */
   readonly loadErrors: Readonly<Record<string, string>>;
 }
@@ -66,6 +76,9 @@ export const EMPTY_BOTS_SNAPSHOT: BotsSnapshot = {
   approvals: {},
   questions: {},
   activity: {},
+  models: {},
+  rules: null,
+  attachmentUrls: {},
   loadErrors: {},
 };
 
@@ -199,6 +212,7 @@ export function applyEvent(snapshot: BotsSnapshot, frame: EventFrame): BotsSnaps
         return upsertMessage(messages, {
           role: "assistant",
           source: "chat",
+          attachments: [],
           createdAt: new Date().toISOString(),
           ...draft,
           id: delta.messageId,
@@ -268,6 +282,16 @@ export function applyEvent(snapshot: BotsSnapshot, frame: EventFrame): BotsSnaps
       );
     case "unread":
       return applyUnread(snapshot, frame.data);
+    case "notify.rules":
+      return { ...snapshot, rules: frame.data.rules };
+    case "model": {
+      const key = conversationKey(frame.data);
+      const providers = snapshot.models[key]?.providers ?? null;
+      return {
+        ...snapshot,
+        models: { ...snapshot.models, [key]: { current: frame.data.current, providers } },
+      };
+    }
   }
 }
 

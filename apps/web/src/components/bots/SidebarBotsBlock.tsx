@@ -1,29 +1,34 @@
+import type { Bot } from "@garage/protocol";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
+  BellIcon,
+  BellOffIcon,
   BotIcon,
   CircleDashedIcon,
   EllipsisIcon,
   MessageCircleQuestionIcon,
-  SettingsIcon,
   ShieldQuestionIcon,
   SquarePenIcon,
 } from "lucide-react";
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useEffectEvent, useState, type KeyboardEvent } from "react";
 
-import type { BotsSnapshot, ShownBot } from "~/bots/botsModel";
+import type { BotsSnapshot } from "~/bots/botsModel";
+import { startBotNotifications } from "~/bots/botsNotifications";
 import { useBotsConnectionSettings } from "~/bots/botsSettings";
 import { useBotsSnapshot, useBotsStore, type BotsStore } from "~/bots/botsStore";
+import { isBotMuted, withBotMuted } from "~/bots/notifyRules";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
 import { formatRelativeTime } from "~/timestampFormat";
 import { markdownPlainText } from "../chat/timelineMinimapItems";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { useSidebarMobile } from "../ui/sidebar";
+import { toastManager } from "../ui/toast";
 import { BotAvatar } from "./BotAvatar";
 import { BotsConnectionDialog } from "./BotsConnectionDialog";
+import { BotsSettingsMenu } from "./BotsSettingsMenu";
 
 export function useOpenBotConversation() {
   const navigate = useNavigate();
@@ -36,8 +41,11 @@ export function useOpenBotConversation() {
 
 /** One row per bot, above the coding threads. */
 export function SidebarBotsBlock() {
-  const gt = useGT();
   const [settings] = useBotsConnectionSettings();
+  const open = useOpenBotConversation();
+  const openFromNotification = useEffectEvent((botId: string, conversationId: string) =>
+    open(botId, conversationId),
+  );
   const store = useBotsStore();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const connection = useBotsSnapshot(store, (s) => s.connection);
@@ -48,6 +56,14 @@ export function SidebarBotsBlock() {
   useEffect(() => {
     if (connected) for (const bot of bots ?? []) void store?.ensureConversations(bot.id);
   }, [store, connected, bots]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- presents the gateway's notifications while the sidebar keeps the connection open
+  useEffect(() => {
+    if (!store) return;
+    return startBotNotifications(store, (ref) =>
+      openFromNotification(ref.botId, ref.conversationId),
+    );
+  }, [store]);
 
   const dialog = <BotsConnectionDialog open={settingsOpen} onOpenChange={setSettingsOpen} />;
   if (!settings || connection.status === "refused") {
@@ -99,23 +115,10 @@ export function SidebarBotsBlock() {
             {connection.status === "reconnecting" ? <T>Reconnecting…</T> : <T>Connecting…</T>}
           </span>
         ) : null}
-        <SharedTooltipTrigger
-          label={gt`Bots connection`}
-          render={
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={gt`Bots connection`}
-              onClick={() => setSettingsOpen(true)}
-            >
-              <SettingsIcon />
-            </Button>
-          }
-        />
+        <BotsSettingsMenu variant="ghost-muted" />
       </li>
       {store ? bots?.map((bot) => <BotRow key={bot.id} store={store} bot={bot} />) : null}
       <BlockDivider />
-      {dialog}
     </>
   );
 }
@@ -148,12 +151,26 @@ function botStatus(s: BotsSnapshot, botId: string): "approval" | "input" | "work
     : null;
 }
 
-function BotRow({ store, bot }: { store: BotsStore; bot: ShownBot }) {
+function BotRow({ store, bot }: { store: BotsStore; bot: Bot }) {
   const gt = useGT();
   const params = useParams({ strict: false });
   const open = useOpenBotConversation();
   const latest = useBotsSnapshot(store, (s) => s.conversations[bot.id]?.[0]);
   const status = useBotsSnapshot(store, (s) => botStatus(s, bot.id));
+  const rules = useBotsSnapshot(store, (s) => s.rules);
+  const muted = isBotMuted(rules, bot.id);
+  const setMuted = (next: boolean) => {
+    if (!rules) return;
+    void store.setRules(withBotMuted(rules, bot.id, next)).catch((error: unknown) =>
+      toastManager.add({
+        type: "error",
+        title: next
+          ? gt`Could not mute ${{ name: bot.name }}`
+          : gt`Could not unmute ${{ name: bot.name }}`,
+        description: error instanceof Error ? error.message : gt`An error occurred.`,
+      }),
+    );
+  };
   const isActive = params.botId === bot.id;
   const unread = bot.unreadCount;
   const shown =
@@ -190,7 +207,12 @@ function BotRow({ store, bot }: { store: BotsStore; bot: ShownBot }) {
       openLatest();
     }
   };
-  const labels = [bot.name, shown?.label, unread > 0 ? gt`${{ count: unread }} unread` : null];
+  const labels = [
+    bot.name,
+    muted ? gt`Muted` : null,
+    shown?.label,
+    unread > 0 ? gt`${{ count: unread }} unread` : null,
+  ];
 
   return (
     <li className="list-none py-0.5">
@@ -212,7 +234,12 @@ function BotRow({ store, bot }: { store: BotsStore; bot: ShownBot }) {
         <BotAvatar bot={bot} className="size-8 text-sm" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex h-5 min-w-0 items-center gap-1.5">
-            <span className="min-w-0 flex-1 truncate text-sm font-medium">{bot.name}</span>
+            <span className="flex min-w-0 flex-1 items-center gap-1">
+              <span className="min-w-0 truncate text-sm font-medium">{bot.name}</span>
+              {muted ? (
+                <BellOffIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+              ) : null}
+            </span>
             <span className="relative flex h-5 shrink-0 items-center text-xs">
               <span className="flex items-center tabular-nums text-secondary-label group-has-[:focus-visible]/sidebar-row:invisible group-any-hover/sidebar-row:invisible">
                 {shown ? (
@@ -245,6 +272,11 @@ function BotRow({ store, bot }: { store: BotsStore; bot: ShownBot }) {
                     <MenuItem onClick={() => open(bot.id, "new")}>
                       <SquarePenIcon />
                       <T>New conversation</T>
+                    </MenuItem>
+                    <MenuSeparator />
+                    <MenuItem disabled={rules === null} onClick={() => setMuted(!muted)}>
+                      {muted ? <BellIcon /> : <BellOffIcon />}
+                      {muted ? <T>Unmute notifications</T> : <T>Mute notifications</T>}
                     </MenuItem>
                   </MenuPopup>
                 </Menu>

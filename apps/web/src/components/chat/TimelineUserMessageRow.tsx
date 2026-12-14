@@ -204,7 +204,7 @@ function UserFileCard({
 // Past this many, a message shows one fewer and folds the rest behind a toggle.
 const USER_FILE_CARDS_FOLD_AT = 4;
 
-function UserFileCards({
+export function UserFileCards({
   files,
   copyMarkdownFor,
   lastCardClassName,

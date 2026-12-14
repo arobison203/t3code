@@ -11,16 +11,20 @@ import {
   type ShownMessage,
   type ShownQuestion,
 } from "~/bots/botsModel";
+import { setShownBotConversation } from "~/bots/botsNotifications";
 import { useBotsSnapshot, useBotsStore } from "~/bots/botsStore";
 import { SideThreadsOpenContext } from "~/hooks/useSideThreadTrigger";
 import { useTheme } from "~/hooks/useTheme";
 import { observeResize } from "~/lib/observeResize";
+import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
+import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { MessagesTimeline } from "../chat/MessagesTimeline";
 import { ScrollToEndButton } from "../chat/TimelineOverlays";
 import { useTimelineFollow } from "../chat/useTimelineFollow";
 import { InlineButton } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { BotComposer, BOTS_ENVIRONMENT_ID } from "./BotComposer";
+import { BotModelPicker } from "./BotModelPicker";
 import { LoadFailure } from "./LoadFailure";
 import { approvalChoiceFor, pendingApprovalFor, timelineEntriesFor } from "./botsPresentation";
 
@@ -71,12 +75,23 @@ export function BotConversationView({ botId, conversationId }: ConversationRef) 
     (s) => s.views[key]?.messages.findLast((message) => message.status === "final")?.id,
   );
   const loadError = useBotsSnapshot(store, (s) => s.loadErrors[historyLoad(ref)]);
+  const attachmentUrls = useBotsSnapshot(store, (s) => s.attachmentUrls);
+  const model = useBotsSnapshot(store, (s) => s.models[key]);
   const [starting, setStarting] = useState(false);
+  const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the gateway for the conversation's latest page once per connection
   useEffect(() => {
-    if (connected && !isNew) void store?.ensureHistory({ botId, conversationId });
+    if (!connected || isNew) return;
+    void store?.ensureHistory({ botId, conversationId });
+    void store?.ensureModel({ botId, conversationId });
   }, [store, connected, isNew, botId, conversationId]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the notifier which conversation this window shows, so its messages stay quiet while focused
+  useEffect(() => {
+    setShownBotConversation({ botId, conversationId });
+    return () => setShownBotConversation(null);
+  }, [botId, conversationId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the gateway the open conversation was read, including results that land while it is open
   useEffect(() => {
@@ -84,7 +99,33 @@ export function BotConversationView({ botId, conversationId }: ConversationRef) 
   }, [store, connected, unread, newestShown, botId, conversationId]);
 
   const messages = view?.messages ?? NO_MESSAGES;
-  const entries = timelineEntriesFor(messages, m);
+  const entries = timelineEntriesFor(messages, attachmentUrls, m);
+  const missingImages = messages
+    .flatMap((message) => message.attachments)
+    .filter(
+      (attachment) => attachment.mimeType.startsWith("image/") && !attachmentUrls[attachment.id],
+    )
+    .map((attachment) => attachment.id)
+    .join("\n");
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches the bytes of images the timeline shows inline
+  useEffect(() => {
+    if (!connected || !missingImages) return;
+    for (const id of missingImages.split("\n")) {
+      void store?.attachmentUrl(id).catch(() => undefined);
+    }
+  }, [store, connected, missingImages]);
+
+  const download = (attachment: { readonly id: string; readonly name: string }) =>
+    void store
+      ?.attachmentUrl(attachment.id)
+      .then((url) => {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = attachment.name;
+        link.click();
+      })
+      .catch(report(gt`Could not download ${{ name: attachment.name }}`));
   const failed = messages.filter((message) => message.status === "failed");
   const pendingApprovals = approvals
     .filter((card) => card.outcome === null)
@@ -110,13 +151,18 @@ export function BotConversationView({ botId, conversationId }: ConversationRef) 
     setTimelineAnchor: ignore,
   });
 
-  const send = (text: string) => {
-    if (!store) return;
+  const send = (text: string, files: ReadonlyArray<File>) => {
+    if (!store) return Promise.resolve();
     follow.scrollToEnd(true);
-    if (!isNew) return store.send(ref, text);
+    if (!isNew) {
+      return store.send(ref, text, files).catch((error: unknown) => {
+        report(gt`Could not read the attachments`)(error);
+        throw error;
+      });
+    }
     setStarting(true);
     return store
-      .startConversation(botId, text)
+      .startConversation(botId, text, files)
       .then((id) =>
         navigate({
           to: "/bots/$botId/$conversationId",
@@ -182,7 +228,9 @@ export function BotConversationView({ botId, conversationId }: ConversationRef) 
             supportsConversationRollback={false}
             onRevertToTurnCount={ignore}
             isRevertingCheckpoint={false}
-            onImageExpand={ignore}
+            onImageExpand={setExpandedImage}
+            onFileOpen={download}
+            onFileDownload={download}
             activeThreadEnvironmentId={BOTS_ENVIRONMENT_ID}
             markdownCwd={undefined}
             resolvedTheme={resolvedTheme}
@@ -251,6 +299,23 @@ export function BotConversationView({ botId, conversationId }: ConversationRef) 
               }
               working={working}
               question={pendingQuestion}
+              controls={
+                isNew ? null : (
+                  <BotModelPicker
+                    model={model}
+                    disabledReason={
+                      !connected
+                        ? gt`Not connected to the gateway`
+                        : working
+                          ? gt`The model can change once the reply finishes`
+                          : null
+                    }
+                    onChange={(next) =>
+                      void store?.setModel(ref, next).catch(report(gt`Could not switch the model`))
+                    }
+                  />
+                )
+              }
               onSend={send}
               onAnswer={(card, answer) =>
                 store
@@ -270,6 +335,9 @@ export function BotConversationView({ botId, conversationId }: ConversationRef) 
           </div>
         </div>
       </div>
+      {expandedImage ? (
+        <ExpandedImageDialog preview={expandedImage} onClose={() => setExpandedImage(null)} />
+      ) : null}
     </div>
   );
 }

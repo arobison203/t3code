@@ -1385,8 +1385,8 @@ importers:
         specifier: ^5.3.0
         version: 5.3.0
       '@garage/protocol':
-        specifier: github:arobison203/garage#6d0b3c0a9f5b50cbbf6d38ed28c365731461ca95&path:protocol
-        version: https://codeload.github.com/arobison203/garage/tar.gz/6d0b3c0a9f5b50cbbf6d38ed28c365731461ca95#path:protocol
+        specifier: github:arobison203/garage#93d5a19e585343613a93ef40a461c315b9400f94&path:protocol
+        version: https://codeload.github.com/arobison203/garage/tar.gz/93d5a19e585343613a93ef40a461c315b9400f94#path:protocol
       '@legendapp/list':
         specifier: 3.9.0
         version: 3.9.0(patch_hash=3dc242f478d91f79c29691d2ef19f55dc74b0744fa2a56080a9af166ef0f886c)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
@@ -5024,8 +5024,8 @@ packages:
   '@formatjs/intl-relativetimeformat@11.4.13':
     resolution: {integrity: sha512-fNs6cpz9zIUEgTlE3kPSEyRfslxeMG19dT7sLz2C6U7Jxkx8xK/IH1ImZzCeqd6JlqE81O7uNW4oZTb1pz8lUw==}
 
-  '@garage/protocol@https://codeload.github.com/arobison203/garage/tar.gz/6d0b3c0a9f5b50cbbf6d38ed28c365731461ca95#path:protocol':
-    resolution: {gitHosted: true, integrity: sha512-rAPokNxbV8xsIG8BE7b7qpYerWag3WB5yCuIlejD0pYlv+n8NOI+dIM8YSeMxnxAdRi2jT8aZRRBFMnhR6bG7A==, path: protocol, tarball: https://codeload.github.com/arobison203/garage/tar.gz/6d0b3c0a9f5b50cbbf6d38ed28c365731461ca95}
+  '@garage/protocol@https://codeload.github.com/arobison203/garage/tar.gz/93d5a19e585343613a93ef40a461c315b9400f94#path:protocol':
+    resolution: {gitHosted: true, integrity: sha512-XFSrX306//cuSzJHGIPpvuV+mZQ2HuzodCIjiz4rbPvt80AoMKO/tBXZ4zF2vBNxQvHmB93/318VmuvMywMopg==, path: protocol, tarball: https://codeload.github.com/arobison203/garage/tar.gz/93d5a19e585343613a93ef40a461c315b9400f94}
     version: 0.1.0
 
   '@generaltranslation/api@0.7.0-samsara.4':
@@ -17439,7 +17439,7 @@ snapshots:
       '@formatjs/intl-localematcher': 0.6.2
       tslib: 2.8.1
 
-  '@garage/protocol@https://codeload.github.com/arobison203/garage/tar.gz/6d0b3c0a9f5b50cbbf6d38ed28c365731461ca95#path:protocol': {}
+  '@garage/protocol@https://codeload.github.com/arobison203/garage/tar.gz/93d5a19e585343613a93ef40a461c315b9400f94#path:protocol': {}
 
   '@generaltranslation/api@0.7.0-samsara.4': {}
 
