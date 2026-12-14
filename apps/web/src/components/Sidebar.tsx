@@ -292,6 +292,7 @@ import {
   useDraftTerminalLabels,
   useSidebarDrafts,
 } from "./sidebar/SidebarDraftBlock";
+import { SidebarBotsBlock } from "./bots/SidebarBotsBlock";
 import {
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
@@ -3854,6 +3855,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
                     const items: ReactNode[] = [
+                      <SidebarBotsBlock key="bots" />,
                       <SidebarDraftBlock
                         key="draft-sessions"
                         draftIds={draftIds}

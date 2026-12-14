@@ -1,0 +1,403 @@
+import {
+  applyDelta,
+  type ActivityState,
+  type ApprovalCard,
+  type ApprovalOutcome,
+  type Bot,
+  type Conversation,
+  type EventFrame,
+  type Message,
+  type ModelProvider,
+  type ModelRef,
+  type NotifyRule,
+  type QuestionCard,
+  type QuestionOutcome,
+} from "@garage/protocol";
+
+export interface ConversationRef {
+  readonly botId: string;
+  readonly conversationId: string;
+}
+
+/** `streaming` is a draft built from deltas; `sending` and `failed` are ours, not yet echoed. */
+export type ShownMessage = Message & {
+  readonly status: "final" | "streaming" | "sending" | "failed";
+};
+export type ShownApproval = ApprovalCard & { readonly outcome: ApprovalOutcome | null };
+export type ShownQuestion = QuestionCard & { readonly outcome: QuestionOutcome | null };
+
+interface ConversationView {
+  /** Oldest first. */
+  readonly messages: ReadonlyArray<ShownMessage>;
+  /** `before` for the next older page; null at the start. */
+  readonly olderCursor: string | null;
+  readonly loading: "latest" | "older" | null;
+}
+
+/** `providers` is null until `model.get` answers; a `model` event moves only `current`. */
+export interface ShownModel {
+  readonly current: ModelRef;
+  readonly providers: ReadonlyArray<ModelProvider> | null;
+}
+
+/** `since` is when this window saw the turn start. */
+export interface ShownActivity {
+  readonly state: ActivityState;
+  readonly status: string | null;
+  readonly since: string | null;
+}
+
+export type BotsConnection =
+  | { readonly status: "idle" | "connecting" | "open" | "reconnecting" }
+  | { readonly status: "refused"; readonly message: string | null };
+
+export interface BotsSnapshot {
+  readonly connection: BotsConnection;
+  readonly bots: ReadonlyArray<Bot> | null;
+  readonly conversations: Readonly<Record<string, ReadonlyArray<Conversation> | null>>;
+  /** These five are keyed by `conversationKey`. */
+  readonly views: Readonly<Record<string, ConversationView>>;
+  readonly approvals: Readonly<Record<string, ReadonlyArray<ShownApproval>>>;
+  readonly questions: Readonly<Record<string, ReadonlyArray<ShownQuestion>>>;
+  readonly activity: Readonly<Record<string, ShownActivity>>;
+  readonly models: Readonly<Record<string, ShownModel>>;
+  readonly rules: ReadonlyArray<NotifyRule> | null;
+  /** Object URLs of attachment bytes fetched or sent, by attachment id. */
+  readonly attachmentUrls: Readonly<Record<string, string>>;
+  /** Keyed by "bots", `conversationsLoad(botId)` or `historyLoad(ref)`. */
+  readonly loadErrors: Readonly<Record<string, string>>;
+}
+
+export const EMPTY_BOTS_SNAPSHOT: BotsSnapshot = {
+  connection: { status: "idle" },
+  bots: null,
+  conversations: {},
+  views: {},
+  approvals: {},
+  questions: {},
+  activity: {},
+  models: {},
+  rules: null,
+  attachmentUrls: {},
+  loadErrors: {},
+};
+
+export const EMPTY_VIEW: ConversationView = { messages: [], olderCursor: null, loading: null };
+
+export function conversationKey(ref: ConversationRef): string {
+  return `${ref.botId}\u0000${ref.conversationId}`;
+}
+
+export const conversationsLoad = (botId: string) => `conversations:${botId}`;
+export const historyLoad = (ref: ConversationRef) => `history:${conversationKey(ref)}`;
+
+export function setLoadError(snapshot: BotsSnapshot, key: string, error: string | null) {
+  if ((snapshot.loadErrors[key] ?? null) === error) return snapshot;
+  const { [key]: _cleared, ...rest } = snapshot.loadErrors;
+  return { ...snapshot, loadErrors: error === null ? rest : { ...rest, [key]: error } };
+}
+
+/** Seeds activity from conversations, for a turn that started before this window connected. */
+export function activityFrom(
+  current: BotsSnapshot["activity"],
+  conversations: ReadonlyArray<Conversation>,
+): BotsSnapshot["activity"] {
+  const next = { ...current };
+  for (const conversation of conversations) {
+    const key = conversationKey({ botId: conversation.botId, conversationId: conversation.id });
+    if (next[key]?.state !== conversation.activity) {
+      next[key] = activityAfter(next[key], conversation.activity, null);
+    }
+  }
+  return next;
+}
+
+function activityAfter(
+  previous: ShownActivity | undefined,
+  state: ActivityState,
+  status: string | null,
+): ShownActivity {
+  if (state === "idle") return { state, status, since: null };
+  const since = previous?.state === "working" ? previous.since : new Date().toISOString();
+  return { state, status, since };
+}
+
+function upsertById<T extends { readonly id: string }>(
+  list: ReadonlyArray<T>,
+  next: T,
+): ReadonlyArray<T> {
+  const index = list.findIndex((entry) => entry.id === next.id);
+  return index === -1 ? [...list, next] : list.map((entry, i) => (i === index ? next : entry));
+}
+
+/** Also matches by `clientMessageId`, so the gateway's echo replaces our unsent copy. */
+export function upsertMessage(
+  messages: ReadonlyArray<ShownMessage>,
+  message: ShownMessage,
+): ReadonlyArray<ShownMessage> {
+  const index = messages.findIndex(
+    (entry) =>
+      entry.id === message.id ||
+      (message.clientMessageId !== undefined && entry.clientMessageId === message.clientMessageId),
+  );
+  if (index === -1) return [...messages, message];
+  return messages.map((entry, i) => (i === index ? message : entry));
+}
+
+export function updateMessages(
+  snapshot: BotsSnapshot,
+  ref: ConversationRef,
+  change: (messages: ReadonlyArray<ShownMessage>) => ReadonlyArray<ShownMessage>,
+): BotsSnapshot {
+  const key = conversationKey(ref);
+  const view = snapshot.views[key] ?? EMPTY_VIEW;
+  return {
+    ...snapshot,
+    views: { ...snapshot.views, [key]: { ...view, messages: change(view.messages) } },
+  };
+}
+
+/** Messages for a conversation nobody opened arrive with its first `history.get`. */
+function updateOpenView(
+  snapshot: BotsSnapshot,
+  ref: ConversationRef,
+  change: (messages: ReadonlyArray<ShownMessage>) => ReadonlyArray<ShownMessage>,
+): BotsSnapshot {
+  return snapshot.views[conversationKey(ref)] ? updateMessages(snapshot, ref, change) : snapshot;
+}
+
+export function settleCard(
+  snapshot: BotsSnapshot,
+  kind: "approvals" | "questions",
+  ref: ConversationRef,
+  id: string,
+  outcome: ApprovalOutcome | QuestionOutcome,
+): BotsSnapshot {
+  const key = conversationKey(ref);
+  const list = snapshot[kind][key];
+  if (!list) return snapshot;
+  return {
+    ...snapshot,
+    [kind]: {
+      ...snapshot[kind],
+      [key]: list.map((card) => (card.id === id ? { ...card, outcome } : card)),
+    },
+  };
+}
+
+function withCard<T extends ConversationRef & { readonly id: string }>(
+  byKey: Readonly<Record<string, ReadonlyArray<T>>>,
+  card: T,
+): Readonly<Record<string, ReadonlyArray<T>>> {
+  const key = conversationKey(card);
+  return { ...byKey, [key]: upsertById(byKey[key] ?? [], card) };
+}
+
+export function applyEvent(snapshot: BotsSnapshot, frame: EventFrame): BotsSnapshot {
+  switch (frame.event) {
+    case "message": {
+      const { message } = frame.data;
+      return updateOpenView(snapshot, message, (messages) =>
+        upsertMessage(messages, { ...message, status: "final" }),
+      );
+    }
+    case "message.delta": {
+      const delta = frame.data;
+      return updateOpenView(snapshot, delta, (messages) => {
+        const draft = messages.find((entry) => entry.id === delta.messageId);
+        if (draft && draft.status !== "streaming") return messages;
+        const text = applyDelta(draft?.text ?? "", delta);
+        // A delta was missed. The final `message` event carries the whole text.
+        if (text === null) return messages;
+        return upsertMessage(messages, {
+          role: "assistant",
+          source: "chat",
+          attachments: [],
+          createdAt: new Date().toISOString(),
+          ...draft,
+          id: delta.messageId,
+          botId: delta.botId,
+          conversationId: delta.conversationId,
+          text,
+          status: "streaming",
+        });
+      });
+    }
+    case "message.deleted":
+      return updateOpenView(snapshot, frame.data, (messages) =>
+        messages.filter((entry) => entry.id !== frame.data.messageId),
+      );
+    case "conversation": {
+      const { conversation } = frame.data;
+      const activity = activityFrom(snapshot.activity, [conversation]);
+      const list = snapshot.conversations[conversation.botId];
+      if (!list) return { ...snapshot, activity };
+      return {
+        ...snapshot,
+        activity,
+        conversations: {
+          ...snapshot.conversations,
+          [conversation.botId]: upsertById(list, conversation).toSorted((a, b) =>
+            b.updatedAt.localeCompare(a.updatedAt),
+          ),
+        },
+      };
+    }
+    case "activity": {
+      const key = conversationKey(frame.data);
+      const { state, status } = frame.data;
+      return {
+        ...snapshot,
+        activity: {
+          ...snapshot.activity,
+          [key]: activityAfter(snapshot.activity[key], state, status),
+        },
+      };
+    }
+    case "approval.requested":
+      return {
+        ...snapshot,
+        approvals: withCard(snapshot.approvals, { ...frame.data.approval, outcome: null }),
+      };
+    case "approval.resolved":
+      return settleCard(
+        snapshot,
+        "approvals",
+        frame.data,
+        frame.data.approvalId,
+        frame.data.outcome,
+      );
+    case "question.requested":
+      return {
+        ...snapshot,
+        questions: withCard(snapshot.questions, { ...frame.data.question, outcome: null }),
+      };
+    case "question.resolved":
+      return settleCard(
+        snapshot,
+        "questions",
+        frame.data,
+        frame.data.questionId,
+        frame.data.outcome,
+      );
+    case "unread":
+      return applyUnread(snapshot, frame.data);
+    case "notify.rules":
+      return { ...snapshot, rules: frame.data.rules };
+    case "model": {
+      const key = conversationKey(frame.data);
+      const providers = snapshot.models[key]?.providers ?? null;
+      return {
+        ...snapshot,
+        models: { ...snapshot.models, [key]: { current: frame.data.current, providers } },
+      };
+    }
+  }
+}
+
+export function applyUnread(
+  snapshot: BotsSnapshot,
+  unread: ConversationRef & { readonly unreadCount: number; readonly botUnreadCount: number },
+): BotsSnapshot {
+  const list = snapshot.conversations[unread.botId];
+  return {
+    ...snapshot,
+    bots:
+      snapshot.bots?.map((bot) =>
+        bot.id === unread.botId ? { ...bot, unreadCount: unread.botUnreadCount } : bot,
+      ) ?? null,
+    conversations: list
+      ? {
+          ...snapshot.conversations,
+          [unread.botId]: list.map((conversation) =>
+            conversation.id === unread.conversationId
+              ? { ...conversation, unreadCount: unread.unreadCount }
+              : conversation,
+          ),
+        }
+      : snapshot.conversations,
+  };
+}
+
+/**
+ * An older page goes on top. The latest page replaces what was shown when it was asked for:
+ * what arrived since stays, and so do our unsent messages the gateway didn't store.
+ */
+export function applyHistoryPage(
+  snapshot: BotsSnapshot,
+  ref: ConversationRef,
+  page: { readonly messages: ReadonlyArray<Message>; readonly nextCursor: string | null },
+  older: boolean,
+  shownWhenRequested: ReadonlySet<string> = new Set(),
+): BotsSnapshot {
+  const key = conversationKey(ref);
+  const current = snapshot.views[key]?.messages ?? [];
+  const paged = page.messages.map((message): ShownMessage => ({ ...message, status: "final" }));
+  const pagedIds = new Set(paged.map((message) => message.id));
+  let messages: ReadonlyArray<ShownMessage>;
+  if (older) {
+    messages = [...paged.filter((m) => !current.some((c) => c.id === m.id)), ...current];
+  } else {
+    const pagedSends = new Set(paged.flatMap((m) => m.clientMessageId ?? []));
+    const kept = current.filter((m) => {
+      if (pagedIds.has(m.id)) return false;
+      if (m.status === "sending" || m.status === "failed") {
+        return m.clientMessageId === undefined || !pagedSends.has(m.clientMessageId);
+      }
+      return !shownWhenRequested.has(m.id);
+    });
+    messages = kept.reduce(upsertMessage, paged);
+  }
+  return {
+    ...snapshot,
+    views: { ...snapshot.views, [key]: { messages, olderCursor: page.nextCursor, loading: null } },
+  };
+}
+
+export function setViewLoading(
+  snapshot: BotsSnapshot,
+  ref: ConversationRef,
+  loading: ConversationView["loading"],
+): BotsSnapshot {
+  const key = conversationKey(ref);
+  const view = snapshot.views[key] ?? EMPTY_VIEW;
+  return { ...snapshot, views: { ...snapshot.views, [key]: { ...view, loading } } };
+}
+
+/** Pending cards replace the pending ones shown. Settled cards stay, with their outcome. */
+export function applyPendingCards(
+  snapshot: BotsSnapshot,
+  cards: {
+    readonly approvals: ReadonlyArray<ApprovalCard>;
+    readonly questions: ReadonlyArray<QuestionCard>;
+  },
+): BotsSnapshot {
+  const settledOnly = <T extends { readonly outcome: unknown }>(
+    byKey: Readonly<Record<string, ReadonlyArray<T>>>,
+  ) =>
+    Object.fromEntries(
+      Object.entries(byKey).map(([key, list]) => [key, list.filter((c) => c.outcome !== null)]),
+    );
+  return {
+    ...snapshot,
+    approvals: cards.approvals.reduce<BotsSnapshot["approvals"]>(
+      (byKey, card) => withCard(byKey, { ...card, outcome: null }),
+      settledOnly(snapshot.approvals),
+    ),
+    questions: cards.questions.reduce<BotsSnapshot["questions"]>(
+      (byKey, card) => withCard(byKey, { ...card, outcome: null }),
+      settledOnly(snapshot.questions),
+    ),
+  };
+}
+
+/** After a resume the gateway couldn't honor, drafts and activity may never finish. */
+export function dropTransientState(snapshot: BotsSnapshot): BotsSnapshot {
+  const views = Object.fromEntries(
+    Object.entries(snapshot.views).map(([key, view]) => [
+      key,
+      { ...view, messages: view.messages.filter((m) => m.status !== "streaming") },
+    ]),
+  );
+  return { ...snapshot, views, activity: {} };
+}

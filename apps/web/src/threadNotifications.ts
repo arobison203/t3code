@@ -38,8 +38,15 @@ export function threadNotificationTag(environmentId: EnvironmentId, threadId: Th
 
 let originalFavicon: HTMLLinkElement | undefined;
 let badgeFavicon: HTMLLinkElement | undefined;
+const badgeCounts = { threads: 0, bots: 0 };
 
-export function setNotificationBadge(count: number) {
+/** Threads and bots each set their own count; the badge shows the sum. */
+export function setNotificationBadge(
+  sourceCount: number,
+  source: keyof typeof badgeCounts = "threads",
+) {
+  badgeCounts[source] = sourceCount;
+  const count = badgeCounts.threads + badgeCounts.bots;
   const bridge = window.desktopBridge;
   let image: string | null = null;
   if (count > 0 && (!bridge || bridge.getClientPlatform() === "win32")) {
@@ -115,13 +122,13 @@ export function unlockNotificationAudio() {
   }
 }
 
-export async function playNotificationSound(
-  kind: "completion" | "input",
-  shouldPlay: () => boolean,
-) {
+export function playNotificationSound(kind: "completion" | "input", shouldPlay: () => boolean) {
+  return playNotificationUrl(kind === "completion" ? completionUrl : inputUrl, shouldPlay);
+}
+
+export async function playNotificationUrl(url: string, shouldPlay: () => boolean) {
   if (!audioContext || audioContext.state !== "running") return;
   const context = audioContext;
-  const url = kind === "completion" ? completionUrl : inputUrl;
   try {
     const decoded = await loadNotificationBuffer(context, url);
     if (!shouldPlay() || context.state !== "running") return;
