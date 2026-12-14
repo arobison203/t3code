@@ -1,8 +1,13 @@
-import type { BotsConnectionSettings } from "./botsSettings";
-import type { BotsTransport } from "./botsStore";
-import { createFakeBotsTransport } from "./fakeBotsTransport";
+import { createClient } from "@garage/protocol";
 
-/** The swap point for the gateway protocol client. */
-export function createBotsTransport(_settings: BotsConnectionSettings): BotsTransport {
-  return createFakeBotsTransport();
+import { APP_VERSION } from "../branding";
+import type { BotsConnectionSettings } from "./botsSettings";
+import type { BotsClient } from "./botsStore";
+
+export function createGatewayClient(settings: BotsConnectionSettings): BotsClient {
+  return createClient({
+    url: settings.url,
+    token: settings.token,
+    client: { name: "t3code-bots", version: APP_VERSION },
+  });
 }

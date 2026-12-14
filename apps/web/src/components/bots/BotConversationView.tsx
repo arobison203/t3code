@@ -1,36 +1,88 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  buildPendingUserInputAnswers,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
+import { SquareIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { conversationKey, type ConversationItem, type ConversationRef } from "~/bots/botsModel";
+import {
+  conversationKey,
+  type ConversationRef,
+  type ShownApproval,
+  type ShownMessage,
+  type ShownQuestion,
+} from "~/bots/botsModel";
 import type { BotsStore } from "~/bots/botsStore";
 import { useBotsSnapshot, useBotsStore } from "~/bots/useBots";
 import { derivePendingUserInputProgress } from "~/pendingUserInput";
 import { ComposerPendingUserInputPanel } from "../chat/ComposerPendingUserInputPanel";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
+import { toastManager } from "../ui/toast";
 import { BotComposer } from "./BotComposer";
-import { BotTimelineItem } from "./BotTimelineItem";
-import { approvalChoiceFor, pendingUserInputFor } from "./botsPresentation";
+import { BotApproval, BotMessage, BotQuestion } from "./BotTimelineItem";
+import { approvalChoiceFor, pendingUserInputFor, questionAnswerFor } from "./botsPresentation";
 
 // The question card renders its text with ChatMarkdown, which takes a thread. No environment
 // answers to this one, so links in it resolve to nothing T3 Code-specific.
 const BOTS_ENVIRONMENT_ID = EnvironmentId.make("garage-bots");
+const NO_MESSAGES: ReadonlyArray<ShownMessage> = [];
+const NO_APPROVALS: ReadonlyArray<ShownApproval> = [];
+const NO_QUESTIONS: ReadonlyArray<ShownQuestion> = [];
+
+type Row =
+  | { readonly kind: "message"; readonly item: ShownMessage }
+  | { readonly kind: "approval"; readonly item: ShownApproval }
+  | { readonly kind: "question"; readonly item: ShownQuestion };
+
+/** Messages in gateway order, with each card placed before the first message newer than it. */
+function timelineRows(
+  messages: ReadonlyArray<ShownMessage>,
+  approvals: ReadonlyArray<ShownApproval>,
+  questions: ReadonlyArray<ShownQuestion>,
+): ReadonlyArray<Row> {
+  const cards: Row[] = [
+    ...approvals.map((item) => ({ kind: "approval" as const, item })),
+    ...questions.map((item) => ({ kind: "question" as const, item })),
+  ].toSorted((a, b) => a.item.createdAt.localeCompare(b.item.createdAt));
+  const rows: Row[] = [];
+  let next = 0;
+  for (const item of messages) {
+    while (next < cards.length && cards[next]!.item.createdAt < item.createdAt) {
+      rows.push(cards[next]!);
+      next++;
+    }
+    rows.push({ kind: "message", item });
+  }
+  return [...rows, ...cards.slice(next)];
+}
+
+function useReportFailure() {
+  const gt = useGT();
+  return (title: string) => (error: unknown) => {
+    toastManager.add({
+      type: "error",
+      title,
+      description: error instanceof Error ? error.message : gt`An error occurred.`,
+    });
+  };
+}
 
 export function BotConversationView({ botId, conversationId }: ConversationRef) {
   const gt = useGT();
   const store = useBotsStore();
+  const report = useReportFailure();
   const ref = { botId, conversationId };
   const key = conversationKey(ref);
-  const connected = useBotsSnapshot(store, (s) => s.connection.status === "connected");
-  const history = useBotsSnapshot(store, (s) => s.histories[key]);
+  const connected = useBotsSnapshot(store, (s) => s.connection.status === "open");
+  const view = useBotsSnapshot(store, (s) => s.views[key]);
+  const approvals = useBotsSnapshot(store, (s) => s.approvals[key]) ?? NO_APPROVALS;
+  const questions = useBotsSnapshot(store, (s) => s.questions[key]) ?? NO_QUESTIONS;
+  const activity = useBotsSnapshot(store, (s) => s.activity[key]);
   const botName = useBotsSnapshot(
     store,
     (s) => s.bots?.find((bot) => bot.id === botId)?.name ?? botId,
@@ -42,7 +94,7 @@ export function BotConversationView({ botId, conversationId }: ConversationRef) 
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the gateway for the conversation's latest page once per connection
   useEffect(() => {
-    if (connected) store?.ensureHistory({ botId, conversationId });
+    if (connected) void store?.ensureHistory({ botId, conversationId });
   }, [store, connected, botId, conversationId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the gateway the open conversation was read, including results that land while it is open
@@ -50,11 +102,9 @@ export function BotConversationView({ botId, conversationId }: ConversationRef) 
     if (connected && unread > 0) store?.markRead({ botId, conversationId });
   }, [store, connected, unread, botId, conversationId]);
 
-  const items = history?.items ?? [];
-  const pendingQuestion = items.findLast(
-    (item): item is Extract<ConversationItem, { kind: "question" }> =>
-      item.kind === "question" && item.answers === null,
-  );
+  const rows = timelineRows(view?.messages ?? NO_MESSAGES, approvals, questions);
+  const pendingQuestion = questions.find((card) => card.outcome === null);
+  const working = activity?.state === "working";
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -62,36 +112,67 @@ export function BotConversationView({ botId, conversationId }: ConversationRef) 
       <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto">
         <div className="chat-composer-lane py-4">
           <div className="chat-content-lane flex flex-col gap-3">
-            {history?.hasOlder ? (
+            {view?.olderCursor ? (
               <div className="flex justify-center">
                 <Button
                   variant="ghost"
                   size="xs"
-                  disabled={history.loading !== null}
-                  onClick={() => store?.loadOlder(ref)}
+                  disabled={view.loading !== null || !connected}
+                  onClick={() => void store?.loadOlder(ref)}
                 >
-                  {history.loading === "older" ? <Spinner /> : null}
+                  {view.loading === "older" ? <Spinner /> : null}
                   <T>Load earlier messages</T>
                 </Button>
               </div>
             ) : null}
-            {history === undefined || history.loading === "latest" ? (
+            {view === undefined || view.loading === "latest" ? (
               <div className="flex justify-center py-8 text-muted-foreground">
                 <Spinner />
               </div>
             ) : null}
-            {items.map((item) => (
-              <BotTimelineItem
-                key={item.id}
-                item={item}
-                botName={botName}
-                canRespond={connected}
-                onApprovalDecision={(itemId, decision) => {
-                  const choice = approvalChoiceFor(decision);
-                  if (choice) store?.respondToApproval(ref, itemId, choice);
-                }}
-              />
-            ))}
+            {rows.map((row) =>
+              row.kind === "message" ? (
+                <BotMessage
+                  key={row.item.clientMessageId ?? row.item.id}
+                  message={row.item}
+                  botName={botName}
+                  onRetry={() => store?.retrySend(ref, row.item.clientMessageId ?? "")}
+                />
+              ) : row.kind === "approval" ? (
+                <BotApproval
+                  key={row.item.id}
+                  card={row.item}
+                  canRespond={connected}
+                  onDecision={(decision) => {
+                    const choice = approvalChoiceFor(decision);
+                    if (!choice || !store) return Promise.resolve();
+                    return store
+                      .respondToApproval(ref, row.item.id, choice)
+                      .catch(report(gt`Could not answer the approval`));
+                  }}
+                />
+              ) : (
+                <BotQuestion key={row.item.id} card={row.item} />
+              ),
+            )}
+            {working ? (
+              <div className="flex min-w-0 items-center gap-2 px-1 text-muted-foreground text-xs">
+                <Spinner />
+                <span className="min-w-0 truncate">{activity.status ?? gt`Working…`}</span>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className="ms-auto"
+                  disabled={!connected}
+                  onClick={() =>
+                    void store?.cancelTurn(ref).catch(report(gt`Could not stop the bot`))
+                  }
+                >
+                  <SquareIcon />
+                  <T>Stop</T>
+                </Button>
+              </div>
+            ) : null}
           </div>
         </div>
       </div>
@@ -101,7 +182,7 @@ export function BotConversationView({ botId, conversationId }: ConversationRef) 
             key={pendingQuestion.id}
             store={store}
             conversation={ref}
-            item={pendingQuestion}
+            card={pendingQuestion}
             disabled={!connected}
           />
         ) : (
@@ -145,29 +226,33 @@ export function MessageComposer({
 function QuestionComposer({
   store,
   conversation,
-  item,
+  card,
   disabled,
 }: {
   store: BotsStore;
   conversation: ConversationRef;
-  item: Extract<ConversationItem, { kind: "question" }>;
+  card: ShownQuestion;
   disabled: boolean;
 }) {
   const gt = useGT();
+  const report = useReportFailure();
   const [answers, setAnswers] = useState<Record<string, PendingUserInputDraftAnswer>>({});
-  const [questionIndex, setQuestionIndex] = useState(0);
-  const prompt = pendingUserInputFor(item);
-  const progress = derivePendingUserInputProgress(prompt.questions, answers, questionIndex);
+  const [answering, setAnswering] = useState(false);
+  const prompt = pendingUserInputFor(card, gt({ context: "a bot's question" })`Question`);
+  const progress = derivePendingUserInputProgress(prompt.questions, answers, 0);
   const question = progress.activeQuestion;
 
-  const advance = () => {
-    if (!progress.canAdvance) return;
-    if (!progress.isLastQuestion) {
-      setQuestionIndex(progress.questionIndex + 1);
-      return;
-    }
-    const complete = buildPendingUserInputAnswers(prompt.questions, answers);
-    if (complete) store.answerQuestion(conversation, item.id, complete);
+  const respond = (answer: Parameters<BotsStore["answerQuestion"]>[2]) => {
+    if (answering) return;
+    setAnswering(true);
+    void store
+      .answerQuestion(conversation, card.id, answer)
+      .catch(report(gt`Could not answer the question`))
+      .finally(() => setAnswering(false));
+  };
+  const submit = () => {
+    if (progress.resolvedAnswer === null) return;
+    respond(questionAnswerFor(progress.resolvedAnswer, progress.usingCustomAnswer));
   };
 
   return (
@@ -176,26 +261,26 @@ function QuestionComposer({
         <ComposerPendingUserInputPanel
           pendingUserInputs={[prompt]}
           cwd={undefined}
-          threadRef={scopeThreadRef(BOTS_ENVIRONMENT_ID, ThreadId.make(item.id))}
+          threadRef={scopeThreadRef(BOTS_ENVIRONMENT_ID, ThreadId.make(card.id))}
           disabled={disabled}
-          respondingRequestIds={[]}
+          respondingRequestIds={answering ? [prompt.requestId] : []}
           answers={answers}
-          questionIndex={progress.questionIndex}
+          questionIndex={0}
           onToggleOption={(questionId, optionValue) => {
-            const target = prompt.questions.find((entry) => entry.id === questionId);
-            if (!target) return false;
+            if (!question) return false;
             setAnswers((current) => ({
               ...current,
               [questionId]: togglePendingUserInputOptionSelection(
-                target,
+                question,
                 current[questionId],
                 optionValue,
               ),
             }));
             return true;
           }}
-          onAdvance={advance}
-          onDismiss={() => {}}
+          // A single choice is the whole answer: the card advances after picking it.
+          onAdvance={submit}
+          onDismiss={() => respond({ kind: "skip" })}
         />
       }
       value={progress.customAnswer}
@@ -206,16 +291,18 @@ function QuestionComposer({
           [question.id]: setPendingUserInputCustomAnswer(question, current[question.id], text),
         }));
       }}
-      disabled={disabled}
+      disabled={disabled || answering}
       textDisabled={question?.allowCustomAnswer === false}
       canSubmit={progress.canAdvance}
       placeholder={
         question?.allowCustomAnswer === false
           ? gt`Pick an option above`
-          : gt`Pick an option or type your own answer`
+          : question?.options.length === 0
+            ? gt`Type your answer`
+            : gt`Pick an option or type your own answer`
       }
-      submitLabel={progress.isLastQuestion ? gt`Submit` : gt`Next`}
-      onSubmit={advance}
+      submitLabel={gt`Submit`}
+      onSubmit={submit}
     />
   );
 }

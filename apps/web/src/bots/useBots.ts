@@ -3,14 +3,14 @@ import { useSyncExternalStore } from "react";
 import { EMPTY_BOTS_SNAPSHOT, type BotsSnapshot } from "./botsModel";
 import { useBotsConnectionSettings, type BotsConnectionSettings } from "./botsSettings";
 import { createBotsStore, type BotsStore } from "./botsStore";
-import { createBotsTransport } from "./botsTransport";
+import { createGatewayClient } from "./botsTransport";
 
 let current: { readonly key: string; readonly store: BotsStore } | null = null;
 
 function storeFor(settings: BotsConnectionSettings): BotsStore {
   const key = JSON.stringify([settings.url, settings.token]);
   if (current?.key !== key)
-    current = { key, store: createBotsStore(createBotsTransport(settings)) };
+    current = { key, store: createBotsStore(() => createGatewayClient(settings)) };
   return current.store;
 }
 

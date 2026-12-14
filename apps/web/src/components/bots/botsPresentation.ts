@@ -1,12 +1,19 @@
+import type {
+  ApprovalCard,
+  ApprovalChoice,
+  ApprovalOutcome,
+  QuestionAnswer,
+  QuestionCard,
+  QuestionOutcome,
+} from "@garage/protocol";
 import type { ThreadPendingUserInput } from "@t3tools/client-runtime/state/thread-requests";
+import type { PendingUserInputAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import {
   RuntimeRequestId,
   type ProviderApprovalDecision,
   type ProviderApprovalOption,
 } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-react";
-
-import type { ApprovalChoice, ConversationItem } from "~/bots/botsModel";
 
 const APPROVAL_DECISIONS = {
   once: "accept",
@@ -15,31 +22,32 @@ const APPROVAL_DECISIONS = {
   deny: "decline",
 } satisfies Record<ApprovalChoice, ProviderApprovalDecision>;
 
-const APPROVAL_LABELS = {
-  once: msg({ context: "answer to a bot's approval request" })`Allow once`,
-  session: msg("Allow for this session"),
-  always: msg("Always allow"),
-  deny: msg({ context: "answer to a bot's approval request" })`Deny`,
-} satisfies Record<ApprovalChoice, unknown>;
-
-const APPROVAL_RESOLUTIONS = {
+const APPROVAL_OUTCOMES = {
   once: msg("Allowed once"),
   session: msg("Allowed for this session"),
   always: msg("Always allowed"),
   deny: msg({ context: "an approval request the user turned down" })`Denied`,
-} satisfies Record<ApprovalChoice, unknown>;
+  resolved: msg("Answered elsewhere"),
+  expired: msg({ context: "an approval request nobody answered in time" })`Expired`,
+  cancelled: msg({ context: "an approval request the bot withdrew" })`Cancelled`,
+} satisfies Record<ApprovalOutcome, unknown>;
+
+const QUESTION_OUTCOMES = {
+  answered: msg({ context: "a question the user answered" })`Answered`,
+  skipped: msg({ context: "a question the user skipped" })`Skipped`,
+  expired: msg({ context: "a question nobody answered in time" })`Expired`,
+  cancelled: msg({ context: "a question the bot withdrew" })`Cancelled`,
+} satisfies Record<QuestionOutcome, unknown>;
 
 type Resolve = (message: string | Msg) => string;
 
-/** A bot's approval choices as the options T3 Code's approval buttons take. */
-export function approvalOptions(
-  choices: ReadonlyArray<ApprovalChoice>,
-  resolve: Resolve,
-): ReadonlyArray<ProviderApprovalOption> {
-  return choices.map((choice) => ({
-    decision: APPROVAL_DECISIONS[choice],
-    label: resolve(APPROVAL_LABELS[choice]),
-  }));
+/** The card's own options, with Hermes's labels, as T3 Code's approval buttons take them. */
+export function approvalOptions(card: ApprovalCard): ReadonlyArray<ProviderApprovalOption> {
+  return card.options.flatMap((option) =>
+    option.label.trim()
+      ? [{ decision: APPROVAL_DECISIONS[option.choice], label: option.label }]
+      : [],
+  );
 }
 
 export function approvalChoiceFor(decision: ProviderApprovalDecision): ApprovalChoice | null {
@@ -47,30 +55,47 @@ export function approvalChoiceFor(decision: ProviderApprovalDecision): ApprovalC
   return entry ? (entry[0] as ApprovalChoice) : null;
 }
 
-export function approvalResolutionLabel(choice: ApprovalChoice, resolve: Resolve): string {
-  return resolve(APPROVAL_RESOLUTIONS[choice]);
+export function approvalOutcomeLabel(outcome: ApprovalOutcome, resolve: Resolve): string {
+  return resolve(APPROVAL_OUTCOMES[outcome]);
 }
 
-/** A bot's question as the pending input T3 Code's question card shows. */
-export function pendingUserInputFor(
-  item: Extract<ConversationItem, { kind: "question" }>,
-): ThreadPendingUserInput {
+export function questionOutcomeLabel(outcome: QuestionOutcome, resolve: Resolve): string {
+  return resolve(QUESTION_OUTCOMES[outcome]);
+}
+
+/**
+ * A Hermes question as T3 Code's question card shows one. Options carry their index as value,
+ * and skipping is the card's dismiss.
+ */
+export function pendingUserInputFor(card: QuestionCard, header: string): ThreadPendingUserInput {
   return {
-    requestId: RuntimeRequestId.make(item.id),
-    createdAt: item.createdAt,
+    requestId: RuntimeRequestId.make(card.id),
+    createdAt: card.createdAt,
     responseCapability: "message",
-    dismissible: false,
-    questions: item.questions.map((question) => ({
-      id: question.id,
-      header: question.header,
-      question: question.question,
-      multiSelect: question.multiSelect,
-      allowCustomAnswer: question.allowCustomAnswer,
-      options: question.options.map((option) => ({
-        label: option.label,
-        description: option.description ?? option.label,
-        ...(option.value === undefined ? {} : { value: option.value }),
-      })),
-    })),
+    dismissible: true,
+    questions: [
+      {
+        id: card.id,
+        header,
+        question: card.text,
+        multiSelect: card.multiSelect,
+        allowCustomAnswer: card.allowText || card.choices.length === 0,
+        options: card.choices.map((label, index) => ({
+          label,
+          description: "",
+          value: String(index),
+        })),
+      },
+    ],
   };
+}
+
+/** T3 Code's resolved answer as the protocol's: own words, or the picked indices. */
+export function questionAnswerFor(
+  answer: PendingUserInputAnswer,
+  usingCustomAnswer: boolean,
+): QuestionAnswer {
+  if (usingCustomAnswer && typeof answer === "string") return { kind: "text", text: answer };
+  const values = typeof answer === "string" ? [answer] : answer;
+  return { kind: "choices", indices: values.map(Number) };
 }

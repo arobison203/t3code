@@ -1,210 +1,273 @@
-import { describe, expect, it } from "vite-plus/test";
+import {
+  createClient,
+  type ClientFrame,
+  type RequestFrame,
+  type WelcomeFrame,
+} from "@garage/protocol";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { BotsEvent, ConversationItem, ConversationRef } from "./botsModel";
-import { createBotsStore, type BotsTransport } from "./botsStore";
+// The protocol's own contract fixtures, played by a fake gateway through the real client.
+import bye from "../../node_modules/@garage/protocol/fixtures/valid/server/bye.json";
+import approvalRequested from "../../node_modules/@garage/protocol/fixtures/valid/server/event.approval.requested.json";
+import approvalResolved from "../../node_modules/@garage/protocol/fixtures/valid/server/event.approval.resolved.json";
+import messageDelta from "../../node_modules/@garage/protocol/fixtures/valid/server/event.message.delta.json";
+import messageDeltaRewrite from "../../node_modules/@garage/protocol/fixtures/valid/server/event.message.delta--rewrite.json";
+import messageFinal from "../../node_modules/@garage/protocol/fixtures/valid/server/event.message.json";
+import userEcho from "../../node_modules/@garage/protocol/fixtures/valid/server/event.message--user-echo.json";
+import unreadEvent from "../../node_modules/@garage/protocol/fixtures/valid/server/event.unread.json";
+import botsList from "../../node_modules/@garage/protocol/fixtures/valid/server/response.bots.list.json";
+import cardsList from "../../node_modules/@garage/protocol/fixtures/valid/server/response.cards.list.json";
+import conversationsList from "../../node_modules/@garage/protocol/fixtures/valid/server/response.conversations.list.json";
+import historyGet from "../../node_modules/@garage/protocol/fixtures/valid/server/response.history.get.json";
+import welcomeFixture from "../../node_modules/@garage/protocol/fixtures/valid/server/welcome.json";
+import { conversationKey, type ConversationRef } from "./botsModel";
+import { createBotsStore } from "./botsStore";
 
-const hannah = { botId: "hannah", conversationId: "c1" } satisfies ConversationRef;
+const calendar = { botId: "hannah", conversationId: "c_7f3a" } satisfies ConversationRef;
+const key = conversationKey(calendar);
 
-function user(id: string, minute: number): ConversationItem {
-  return { kind: "user", id, createdAt: at(minute), text: id };
+class FakeSocket {
+  static all: FakeSocket[] = [];
+  readyState = 0;
+  readonly sent: ClientFrame[] = [];
+  onopen: ((ev: never) => void) | null = null;
+  onmessage: ((ev: { data: unknown }) => void) | null = null;
+  onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+  onerror: ((ev: never) => void) | null = null;
+  constructor(readonly url: string) {
+    FakeSocket.all.push(this);
+  }
+  send(data: string) {
+    this.sent.push(JSON.parse(data) as ClientFrame);
+  }
+  close(code = 1000) {
+    if (this.readyState === 3) return;
+    this.readyState = 3;
+    this.onclose?.({ code, reason: "" });
+  }
 }
 
-function at(minute: number) {
-  return new Date(Date.UTC(2026, 11, 1, 9, minute)).toISOString();
-}
-
+/** Plays the gateway: accepts the handshake, numbers events and answers requests by op. */
 function setup() {
-  const calls: Array<[string, ...unknown[]]> = [];
-  let emit: ((event: BotsEvent) => void) | null = null;
-  const transport: BotsTransport = {
-    open: (next) => {
-      emit = next;
-      calls.push(["open"]);
-      return () => calls.push(["close"]);
-    },
-    listConversations: (botId) => calls.push(["listConversations", botId]),
-    loadHistory: (ref, before) => calls.push(["loadHistory", ref.conversationId, before]),
-    startConversation: async () => "new",
-    send: (ref, text) => calls.push(["send", ref.conversationId, text]),
-    respondToApproval: (ref, itemId, choice) => calls.push(["approve", itemId, choice]),
-    answerQuestion: (ref, itemId, answers) => calls.push(["answer", itemId, answers]),
-    markRead: (ref) => calls.push(["markRead", ref.conversationId]),
-  };
-  const store = createBotsStore(transport);
+  FakeSocket.all = [];
+  let seq = 0;
+  const store = createBotsStore(() =>
+    createClient({
+      url: "ws://gateway.test/v1",
+      token: "device-token",
+      client: { name: "test", version: "0" },
+      WebSocket: FakeSocket,
+      pingIntervalMs: 3_600_000,
+      backoff: { initialMs: 0, jitter: 0 },
+    }),
+  );
   const unsubscribe = store.subscribe(() => {});
-  const gateway = (event: BotsEvent) => emit?.(event);
-  gateway({ type: "connection", connection: { status: "connected" } });
-  return { store, calls, gateway, unsubscribe };
+  const socket = () => FakeSocket.all.at(-1)!;
+  const deliver = (frame: object) => socket().onmessage?.({ data: JSON.stringify(frame) });
+  const gateway = {
+    accept(welcome: Partial<WelcomeFrame> = {}) {
+      socket().readyState = 1;
+      socket().onopen?.(undefined as never);
+      seq = welcome.seq ?? seq;
+      deliver({ ...welcomeFixture, seq, ...welcome });
+    },
+    event(fixture: { event: string; data: object }, data: object = {}) {
+      deliver({
+        type: "event",
+        seq: ++seq,
+        event: fixture.event,
+        data: { ...fixture.data, ...data },
+      });
+    },
+    requests(op?: string) {
+      return socket().sent.filter(
+        (frame): frame is RequestFrame => frame.type === "request" && (!op || frame.op === op),
+      );
+    },
+    respond(fixture: { op: string; result: object }, result: object = fixture.result) {
+      const request = gateway.requests(fixture.op).at(-1)!;
+      deliver({ ...fixture, id: request.id, result });
+    },
+    drop() {
+      socket().close(1006);
+    },
+  };
+  return { store, gateway, unsubscribe, snapshot: () => store.getSnapshot() };
 }
 
-function seedConversation(gateway: (event: BotsEvent) => void, unreadCount = 0) {
-  gateway({ type: "bots", bots: [{ id: "hannah", name: "Hannah", unreadCount }] });
-  gateway({
-    type: "conversations",
-    botId: "hannah",
-    conversations: [
-      { id: "c1", botId: "hannah", title: "Groceries", updatedAt: at(5), unreadCount },
-    ],
-  });
+/** Connected, with Hannah's bots, cards, conversation list and the calendar conversation loaded. */
+async function setupLoaded() {
+  const harness = setup();
+  const { store, gateway } = harness;
+  gateway.accept();
+  gateway.respond(botsList);
+  gateway.respond(cardsList);
+  const conversations = store.ensureConversations("hannah");
+  gateway.respond(conversationsList);
+  const history = store.ensureHistory(calendar);
+  gateway.respond(historyGet);
+  await Promise.all([conversations, history]);
+  return harness;
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("createBotsStore", () => {
-  it("opens one connection for all subscribers and closes it after the last leaves", () => {
-    const { store, calls, unsubscribe } = setup();
-    const second = store.subscribe(() => {});
+  it("loads bots and pending cards on connect, then a conversation's history", async () => {
+    const { snapshot, unsubscribe } = await setupLoaded();
+    expect(snapshot().connection.status).toBe("open");
+    expect(snapshot().bots?.map((bot) => [bot.name, bot.unreadCount])).toEqual([["Hannah", 2]]);
+    expect(snapshot().approvals[key]?.map((card) => card.id)).toEqual(["apr_51c0"]);
+    expect(snapshot().questions[key]?.map((card) => card.id)).toEqual(["clr_9d2e"]);
+    expect(snapshot().views[key]?.messages.map((m) => m.id)).toEqual([
+      "m_0000",
+      "m_0001",
+      "m_0002",
+    ]);
     unsubscribe();
-    expect(calls.filter(([name]) => name === "close")).toHaveLength(0);
-    second();
-    expect(calls.map(([name]) => name)).toEqual(["open", "close"]);
-    expect(store.getSnapshot().connection.status).toBe("idle");
+    expect(snapshot().connection.status).toBe("idle");
   });
 
-  it("streams a reply into its message and ends it on the final item", () => {
-    const { store, gateway } = setup();
-    store.ensureHistory(hannah);
-    gateway({
-      type: "history",
-      ref: hannah,
-      items: [user("u1", 1)],
-      hasOlder: false,
-      before: null,
+  it("streams a reply from offset deltas and settles it on the final message", async () => {
+    const { snapshot, gateway } = await setupLoaded();
+    const streamed = { messageId: "m_0009" };
+    gateway.event(messageDelta, streamed);
+    gateway.event(messageDeltaRewrite, streamed);
+    expect(snapshot().views[key]?.messages.at(-1)).toMatchObject({
+      id: "m_0009",
+      text: "Two things: **dentist at 10:00**",
+      status: "streaming",
     });
-    const reply = {
-      kind: "assistant",
-      id: "a1",
-      createdAt: at(2),
-      text: "",
-      streaming: true,
-    } as const;
-    gateway({ type: "item", ref: hannah, item: reply });
-    gateway({ type: "delta", ref: hannah, itemId: "a1", text: "Milk, " });
-    gateway({ type: "delta", ref: hannah, itemId: "a1", text: "eggs." });
-    expect(store.getSnapshot().histories["hannah\u0000c1"]?.items[1]).toMatchObject({
-      text: "Milk, eggs.",
-      streaming: true,
+    // A delta that skips text it never saw is ignored until the final message.
+    gateway.event(messageDelta, { messageId: "m_0009", offset: 500 });
+    gateway.event(messageFinal, { message: { ...messageFinal.data.message, id: "m_0009" } });
+    expect(snapshot().views[key]?.messages.at(-1)).toMatchObject({
+      id: "m_0009",
+      text: messageFinal.data.message.text,
+      status: "final",
     });
-    gateway({
-      type: "item",
-      ref: hannah,
-      item: { ...reply, text: "Milk, eggs.", streaming: false },
-    });
-    const items = store.getSnapshot().histories["hannah\u0000c1"]?.items;
-    expect(items?.map((item) => item.id)).toEqual(["u1", "a1"]);
-    expect(items?.[1]).toMatchObject({ text: "Milk, eggs.", streaming: false });
+    expect(snapshot().views[key]?.messages).toHaveLength(4);
   });
 
-  it("pages older history once at a time and stops when the gateway has no more", () => {
-    const { store, calls, gateway } = setup();
-    store.ensureHistory(hannah);
-    store.ensureHistory(hannah);
-    gateway({
-      type: "history",
-      ref: hannah,
-      items: [user("u3", 3), user("u4", 4)],
-      hasOlder: true,
-      before: null,
+  it("shows a sent message at once and swaps in the gateway's echo without a duplicate", async () => {
+    const { store, snapshot, gateway } = await setupLoaded();
+    store.send(calendar, "Move the dentist");
+    const sent = gateway.requests("message.send").at(-1)!;
+    const clientMessageId = sent.op === "message.send" ? sent.params.clientMessageId : "";
+    expect(snapshot().views[key]?.messages.at(-1)).toMatchObject({
+      text: "Move the dentist",
+      status: "sending",
+      clientMessageId,
     });
-    store.loadOlder(hannah);
-    store.loadOlder(hannah);
-    // The gateway may repeat an item on a page boundary.
-    gateway({
-      type: "history",
-      ref: hannah,
-      items: [user("u1", 1), user("u2", 2), user("u3", 3)],
-      hasOlder: false,
-      before: "u3",
-    });
-    store.loadOlder(hannah);
-    expect(calls.filter(([name]) => name === "loadHistory")).toEqual([
-      ["loadHistory", "c1", null],
-      ["loadHistory", "c1", "u3"],
-    ]);
-    expect(store.getSnapshot().histories["hannah\u0000c1"]?.items.map((item) => item.id)).toEqual([
-      "u1",
-      "u2",
-      "u3",
-      "u4",
-    ]);
-  });
-
-  it("keeps a live item that arrives while the latest page is in flight", () => {
-    const { store, gateway } = setup();
-    store.ensureHistory(hannah);
-    gateway({ type: "item", ref: hannah, item: user("u3", 3) });
-    gateway({
-      type: "history",
-      ref: hannah,
-      items: [user("u1", 1), user("u2", 2)],
-      hasOlder: false,
-      before: null,
-    });
-    expect(store.getSnapshot().histories["hannah\u0000c1"]?.items.map((item) => item.id)).toEqual([
-      "u1",
-      "u2",
-      "u3",
-    ]);
-  });
-
-  it("clears a conversation's unread marker and its share of the bot's, then tells the gateway", () => {
-    const { store, calls, gateway } = setup();
-    gateway({ type: "bots", bots: [{ id: "hannah", name: "Hannah", unreadCount: 3 }] });
-    store.ensureConversations("hannah");
-    gateway({
-      type: "conversations",
-      botId: "hannah",
-      conversations: [
-        { id: "c1", botId: "hannah", title: "Daily brief", updatedAt: at(9), unreadCount: 2 },
-        { id: "c2", botId: "hannah", title: "Groceries", updatedAt: at(5), unreadCount: 1 },
-      ],
-    });
-    store.markRead(hannah);
-    store.markRead(hannah);
-    const snapshot = store.getSnapshot();
-    expect(snapshot.bots?.[0]?.unreadCount).toBe(1);
-    expect(snapshot.conversations.hannah?.map((c) => c.unreadCount)).toEqual([0, 1]);
-    expect(calls.filter(([name]) => name === "markRead")).toEqual([["markRead", "c1"]]);
-  });
-
-  it("moves a conversation with a new scheduled result to the top of its bot's list", () => {
-    const { store, gateway } = setup();
-    seedConversation(gateway);
-    store.ensureConversations("hannah");
-    gateway({
-      type: "conversation",
-      conversation: {
-        id: "c2",
-        botId: "hannah",
-        title: "Morning brief",
-        updatedAt: at(30),
-        unreadCount: 1,
+    gateway.event(userEcho, {
+      message: {
+        ...userEcho.data.message,
+        id: "m_0100",
+        text: "Move the dentist",
+        clientMessageId,
       },
     });
-    expect(store.getSnapshot().conversations.hannah?.map((c) => c.id)).toEqual(["c2", "c1"]);
+    const messages = snapshot().views[key]?.messages ?? [];
+    expect(messages.filter((m) => m.clientMessageId === clientMessageId)).toEqual([
+      expect.objectContaining({ id: "m_0100", status: "final" }),
+    ]);
   });
 
-  it("refetches lists and pages after a reconnect without dropping what is shown", () => {
-    const { store, calls, gateway } = setup();
-    seedConversation(gateway);
-    store.ensureConversations("hannah");
-    store.ensureHistory(hannah);
-    gateway({
-      type: "history",
-      ref: hannah,
-      items: [user("u1", 1)],
-      hasOlder: false,
-      before: null,
+  it("pages history back by cursor and stops at the start", async () => {
+    const { store, snapshot, gateway } = await setupLoaded();
+    const older = store.loadOlder(calendar);
+    store.loadOlder(calendar);
+    const [request] = gateway.requests("history.get").slice(1);
+    expect(request?.params).toMatchObject({ before: historyGet.result.nextCursor });
+    gateway.respond(historyGet, {
+      messages: [{ ...historyGet.result.messages[0], id: "m_old" }, historyGet.result.messages[0]],
+      nextCursor: null,
     });
-    gateway({ type: "connection", connection: { status: "connecting" } });
-    expect(store.getSnapshot().histories["hannah\u0000c1"]?.items).toHaveLength(1);
-    store.ensureHistory(hannah);
-    gateway({ type: "connection", connection: { status: "connected" } });
-    store.ensureConversations("hannah");
-    store.ensureHistory(hannah);
-    expect(calls.filter(([name]) => name !== "open")).toEqual([
-      ["listConversations", "hannah"],
-      ["loadHistory", "c1", null],
-      ["listConversations", "hannah"],
-      ["loadHistory", "c1", null],
+    await older;
+    store.loadOlder(calendar);
+    expect(gateway.requests("history.get")).toHaveLength(2);
+    expect(snapshot().views[key]?.messages.map((m) => m.id)).toEqual([
+      "m_old",
+      "m_0000",
+      "m_0001",
+      "m_0002",
     ]);
+  });
+
+  it("marks the newest message read and follows the gateway's unread counts", async () => {
+    const { store, snapshot, gateway } = await setupLoaded();
+    store.markRead(calendar);
+    store.markRead(calendar);
+    expect(gateway.requests("read.mark").map((r) => r.params)).toEqual([
+      { botId: "hannah", conversationId: "c_7f3a", messageId: "m_0002" },
+    ]);
+    expect(snapshot().conversations.hannah?.[0]?.unreadCount).toBe(0);
+    expect(snapshot().bots?.[0]?.unreadCount).toBe(1);
+    gateway.event(unreadEvent, { unreadCount: 3, botUnreadCount: 3 });
+    expect(snapshot().conversations.hannah?.[0]?.unreadCount).toBe(3);
+    expect(snapshot().bots?.[0]?.unreadCount).toBe(3);
+  });
+
+  it("settles a card answered on another device", async () => {
+    const { store, snapshot, gateway } = await setupLoaded();
+    void store.respondToApproval(calendar, "apr_51c0", "once").catch(() => {});
+    expect(gateway.requests("approval.respond").at(-1)?.params).toEqual({
+      botId: "hannah",
+      conversationId: "c_7f3a",
+      approvalId: "apr_51c0",
+      choice: "once",
+    });
+    gateway.event(approvalResolved, { outcome: "resolved" });
+    expect(snapshot().approvals[key]?.[0]?.outcome).toBe("resolved");
+    gateway.event(approvalRequested, {
+      approval: { ...approvalRequested.data.approval, id: "apr_2" },
+    });
+    expect(snapshot().approvals[key]?.map((card) => [card.id, card.outcome])).toEqual([
+      ["apr_51c0", "resolved"],
+      ["apr_2", null],
+    ]);
+  });
+
+  it("stops for good when the gateway refuses the token", () => {
+    vi.useFakeTimers();
+    const { snapshot } = setup();
+    const socket = FakeSocket.all.at(-1)!;
+    socket.readyState = 1;
+    socket.onopen?.(undefined as never);
+    socket.onmessage?.({ data: JSON.stringify(bye) });
+    socket.close(4001);
+    vi.runAllTimers();
+    expect(snapshot().connection).toEqual({ status: "refused", message: bye.message });
+    expect(FakeSocket.all).toHaveLength(1);
+  });
+
+  it("refetches what it shows only when the gateway cannot resume", async () => {
+    vi.useFakeTimers();
+    const { store, snapshot, gateway } = await setupLoaded();
+    gateway.event(messageDelta, { messageId: "m_draft" });
+    gateway.event(messageFinal, { message: { ...messageFinal.data.message, id: "m_gone" } });
+    const fetched = () => gateway.requests().filter((r) => r.op !== "ping").length;
+    const shownIds = () => snapshot().views[key]?.messages.map((m) => m.id) ?? [];
+
+    gateway.drop();
+    vi.runOnlyPendingTimers();
+    gateway.accept({ resumed: true });
+    store.ensureHistory(calendar);
+    expect(fetched()).toBe(0);
+    expect(snapshot().views[key]?.messages.some((m) => m.id === "m_draft")).toBe(true);
+
+    gateway.drop();
+    vi.runOnlyPendingTimers();
+    gateway.accept({ resumed: false, stream: "st_new", seq: 9000 });
+    const refetched = store.ensureHistory(calendar);
+    expect(gateway.requests().map((r) => r.op)).toEqual(["bots.list", "cards.list", "history.get"]);
+    expect(shownIds()).not.toContain("m_draft");
+    // The page replaces what was shown, but a message that lands while it is in flight stays.
+    gateway.event(messageFinal, { message: { ...messageFinal.data.message, id: "m_live" } });
+    gateway.respond(historyGet);
+    await refetched;
+    expect(shownIds()).toEqual(["m_0000", "m_0001", "m_0002", "m_live"]);
   });
 });

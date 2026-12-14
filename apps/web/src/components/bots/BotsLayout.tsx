@@ -1,5 +1,5 @@
 import { Link, Outlet, useParams } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import { SettingsIcon, SquarePenIcon } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 
@@ -65,7 +65,7 @@ export function BotsLayout() {
               <>
                 <WorkspaceBreadcrumbSeparator />
                 <BreadcrumbLevel current to="/bots/$botId" params={{ botId }}>
-                  {conversationTitle ?? ""}
+                  {conversationTitle || gt`Untitled`}
                 </BreadcrumbLevel>
               </>
             ) : null}
@@ -85,6 +85,9 @@ export function BotsLayout() {
             }
           />
         </WorkspacePageHeader>
+        {connection.status === "refused" ? (
+          <RefusedNotice message={connection.message} onRetry={() => store?.reconnect()} />
+        ) : null}
         <div className="flex min-h-0 min-w-0 flex-1">
           {store ? (
             <>
@@ -130,37 +133,60 @@ function BreadcrumbLevel(props: {
 
 function ConnectionStatus({ connection }: { connection: BotsConnection | null }) {
   const gt = useGT();
-  const status = connection?.status ?? "idle";
+  const status = connection?.status ?? "unset";
   const label =
-    status === "connected"
+    status === "open"
       ? gt({ context: "gateway connection status" })`Connected`
-      : status === "connecting"
+      : status === "connecting" || status === "idle"
         ? gt({ context: "gateway connection status" })`Connecting…`
-        : status === "error"
-          ? gt({ context: "gateway connection status" })`Can't connect`
-          : gt({ context: "gateway connection status" })`Not set up`;
-  const badge = (
+        : status === "reconnecting"
+          ? gt({ context: "gateway connection status" })`Reconnecting…`
+          : status === "refused"
+            ? gt({ context: "gateway connection status" })`Refused`
+            : gt({ context: "gateway connection status" })`Not set up`;
+  return (
     <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground text-xs">
       <span
         aria-hidden
         className={cn(
           "size-1.5 rounded-full",
-          status === "connected"
+          status === "open"
             ? "bg-success"
-            : status === "connecting"
-              ? "bg-warning"
-              : status === "error"
-                ? "bg-destructive"
-                : "bg-muted-foreground/50",
+            : status === "refused"
+              ? "bg-destructive"
+              : status === "unset"
+                ? "bg-muted-foreground/50"
+                : "bg-warning",
         )}
       />
       {label}
     </span>
   );
-  return connection?.status === "error" ? (
-    <SharedTooltipTrigger render={badge} label={connection.message} />
-  ) : (
-    badge
+}
+
+/** The gateway turned this device away, so the client stopped retrying on its own. */
+function RefusedNotice({ message, onRetry }: { message: string | null; onRetry: () => void }) {
+  return (
+    <div
+      role="alert"
+      className="flex items-center gap-3 border-b bg-destructive/8 px-5 py-2 text-destructive-foreground text-sm"
+    >
+      <span className="min-w-0 flex-1">
+        {message ? (
+          <T>
+            The gateway refused this device: <Var>{message}</Var>.
+          </T>
+        ) : (
+          <T>The gateway refused this device.</T>
+        )}{" "}
+        <T>
+          Check the address and token in <Link to="/bots">connection settings</Link>.
+        </T>
+      </span>
+      <Button size="xs" variant="outline" onClick={onRetry}>
+        <T>Try again</T>
+      </Button>
+    </div>
   );
 }
 
@@ -222,7 +248,7 @@ function BotList({ hidden }: { hidden: boolean }) {
 function ConversationList({ botId, hidden }: { botId: string; hidden: boolean }) {
   const gt = useGT();
   const store = useBotsStore();
-  const connected = useBotsSnapshot(store, (s) => s.connection.status === "connected");
+  const connected = useBotsSnapshot(store, (s) => s.connection.status === "open");
   const conversations = useBotsSnapshot(store, (s) => s.conversations[botId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the gateway for the bot's conversations once per connection
@@ -281,15 +307,15 @@ function ConversationList({ botId, hidden }: { botId: string; hidden: boolean })
                     conversation.unreadCount > 0 && "font-medium text-foreground",
                   )}
                 >
-                  {conversation.title}
+                  {conversation.title || gt`Untitled`}
                 </span>
                 <span className="ms-auto shrink-0 text-xs">
                   <RelativeTime timestamp={conversation.updatedAt} />
                 </span>
                 <UnreadBadge count={conversation.unreadCount} />
               </span>
-              {conversation.preview ? (
-                <span className="min-w-0 truncate text-xs">{conversation.preview}</span>
+              {conversation.lastMessage?.text ? (
+                <span className="min-w-0 truncate text-xs">{conversation.lastMessage.text}</span>
               ) : null}
             </Link>
           ))
