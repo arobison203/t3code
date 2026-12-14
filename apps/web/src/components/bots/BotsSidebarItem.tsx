@@ -2,11 +2,10 @@ import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { BotIcon } from "lucide-react";
 
-import { useBotsSnapshot, useBotsStore } from "~/bots/useBots";
+import { useBotsSnapshot, useBotsStore } from "~/bots/botsStore";
 import { SidebarMenuButton, SidebarMenuItem, useSidebarMobile } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-/** The sidebar footer's way into the Bots section, with a dot while any bot has unread messages. */
 export function BotsSidebarItem() {
   const gt = useGT();
   const navigate = useNavigate();

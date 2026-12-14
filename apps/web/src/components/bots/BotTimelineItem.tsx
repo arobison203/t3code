@@ -16,7 +16,7 @@ import { ComposerPendingApprovalActions } from "../chat/ComposerPendingApprovalA
 import { MessageCopyButton } from "../chat/MessageCopyButton";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "../chat/TimelineRowParts";
 import { InlineButton } from "../ui/button";
-import { approvalOptions, approvalOutcomeLabel, questionOutcomeLabel } from "./botsPresentation";
+import { APPROVAL_OUTCOMES, approvalOptions, QUESTION_OUTCOMES } from "./botsPresentation";
 
 export function BotMessage({
   message,
@@ -79,7 +79,7 @@ export function BotMessage({
       ) : message.source === "proactive" ? (
         <div className="mb-1 flex items-center gap-1.5 text-muted-foreground text-xs">
           <BotIcon aria-hidden className="size-3.5" />
-          <T>Sent on its own</T>
+          <T>Sent unprompted</T>
         </div>
       ) : null}
       <ChatMarkdown
@@ -139,7 +139,7 @@ export function BotApproval({
           />
         </div>
       ) : (
-        <p className="text-end text-muted-foreground">{approvalOutcomeLabel(card.outcome, m)}</p>
+        <p className="text-end text-muted-foreground">{m(APPROVAL_OUTCOMES[card.outcome])}</p>
       )}
     </div>
   );
@@ -159,7 +159,7 @@ export function BotQuestion({ card }: { card: ShownQuestion }) {
           {card.outcome === null ? (
             <T>Waiting for your answer below</T>
           ) : (
-            questionOutcomeLabel(card.outcome, m)
+            m(QUESTION_OUTCOMES[card.outcome])
           )}
         </span>
       </div>

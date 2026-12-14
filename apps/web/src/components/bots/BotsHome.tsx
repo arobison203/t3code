@@ -12,7 +12,6 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 
-/** `/bots`: the gateway connection, and a hint to pick a bot once it is set up. */
 export function BotsHome() {
   const [settings] = useBotsConnectionSettings();
   return (

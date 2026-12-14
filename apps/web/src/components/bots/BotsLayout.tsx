@@ -1,10 +1,10 @@
 import { Link, Outlet, useParams } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT } from "gt-react";
 import { SettingsIcon, SquarePenIcon } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 
 import { conversationsLoad, type BotsConnection } from "~/bots/botsModel";
-import { useBotsSnapshot, useBotsStore } from "~/bots/useBots";
+import { useBotsSnapshot, useBotsStore } from "~/bots/botsStore";
 import { isElectron } from "~/env";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { cn } from "~/lib/utils";
@@ -27,7 +27,6 @@ const ROW_CLASS =
   "flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 const ACTIVE_ROW_PROPS = { className: "bg-accent text-foreground" };
 
-/** Bots, then the picked bot's conversations, then the page the route shows. */
 export function BotsLayout() {
   const gt = useGT();
   const { botId, conversationId } = useParams({ strict: false });
@@ -173,13 +172,7 @@ function RefusedNotice({ message, onRetry }: { message: string | null; onRetry: 
       className="flex items-center gap-3 border-b bg-destructive/8 px-5 py-2 text-destructive-foreground text-sm"
     >
       <span className="min-w-0 flex-1">
-        {message ? (
-          <T>
-            The gateway refused this device: <Var>{message}</Var>.
-          </T>
-        ) : (
-          <T>The gateway refused this device.</T>
-        )}{" "}
+        <T>The gateway refused this device.</T> {message ? `${message}. ` : ""}
         <T>
           Check the address and token in <Link to="/bots">connection settings</Link>.
         </T>
@@ -290,7 +283,7 @@ function ConversationList({ botId, hidden }: { botId: string; hidden: boolean })
       <div className="flex flex-col gap-0.5 p-2 pt-0">
         {loadError ? (
           <LoadFailure message={loadError} onRetry={() => void store?.ensureConversations(botId)} />
-        ) : conversations === undefined || conversations === null ? (
+        ) : !conversations ? (
           <div className="flex justify-center py-6 text-muted-foreground">
             <Spinner />
           </div>

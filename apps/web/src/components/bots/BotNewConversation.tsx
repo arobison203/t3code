@@ -3,12 +3,11 @@ import { T, useGT } from "gt-react";
 import { MessagesSquareIcon } from "lucide-react";
 import { useState } from "react";
 
-import { useBotsSnapshot, useBotsStore } from "~/bots/useBots";
+import { useBotsSnapshot, useBotsStore } from "~/bots/botsStore";
 import { PageEmptyState } from "../PageEmptyState";
 import { toastManager } from "../ui/toast";
 import { MessageComposer } from "./BotConversationView";
 
-/** `/bots/$botId`: starts a conversation with the bot. */
 export function BotNewConversation({ botId }: { botId: string }) {
   const gt = useGT();
   const navigate = useNavigate();

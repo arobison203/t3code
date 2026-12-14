@@ -13,7 +13,7 @@ import {
   type ProviderApprovalDecision,
   type ProviderApprovalOption,
 } from "@t3tools/contracts";
-import { msg, type Msg } from "gt-react";
+import { msg } from "gt-react";
 
 const APPROVAL_DECISIONS = {
   once: "accept",
@@ -22,7 +22,7 @@ const APPROVAL_DECISIONS = {
   deny: "decline",
 } satisfies Record<ApprovalChoice, ProviderApprovalDecision>;
 
-const APPROVAL_OUTCOMES = {
+export const APPROVAL_OUTCOMES = {
   once: msg("Allowed once"),
   session: msg("Allowed for this session"),
   always: msg("Always allowed"),
@@ -32,22 +32,18 @@ const APPROVAL_OUTCOMES = {
   cancelled: msg({ context: "an approval request the bot withdrew" })`Cancelled`,
 } satisfies Record<ApprovalOutcome, unknown>;
 
-const QUESTION_OUTCOMES = {
+export const QUESTION_OUTCOMES = {
   answered: msg({ context: "a question the user answered" })`Answered`,
   skipped: msg({ context: "a question the user skipped" })`Skipped`,
   expired: msg({ context: "a question nobody answered in time" })`Expired`,
   cancelled: msg({ context: "a question the bot withdrew" })`Cancelled`,
 } satisfies Record<QuestionOutcome, unknown>;
 
-type Resolve = (message: string | Msg) => string;
-
-/** The card's own options, with Hermes's labels, as T3 Code's approval buttons take them. */
 export function approvalOptions(card: ApprovalCard): ReadonlyArray<ProviderApprovalOption> {
-  return card.options.flatMap((option) =>
-    option.label.trim()
-      ? [{ decision: APPROVAL_DECISIONS[option.choice], label: option.label }]
-      : [],
-  );
+  return card.options.map((option) => ({
+    decision: APPROVAL_DECISIONS[option.choice],
+    label: option.label,
+  }));
 }
 
 export function approvalChoiceFor(decision: ProviderApprovalDecision): ApprovalChoice | null {
@@ -55,18 +51,7 @@ export function approvalChoiceFor(decision: ProviderApprovalDecision): ApprovalC
   return entry ? (entry[0] as ApprovalChoice) : null;
 }
 
-export function approvalOutcomeLabel(outcome: ApprovalOutcome, resolve: Resolve): string {
-  return resolve(APPROVAL_OUTCOMES[outcome]);
-}
-
-export function questionOutcomeLabel(outcome: QuestionOutcome, resolve: Resolve): string {
-  return resolve(QUESTION_OUTCOMES[outcome]);
-}
-
-/**
- * A Hermes question as T3 Code's question card shows one. Options carry their index as value,
- * and skipping is the card's dismiss.
- */
+/** Options carry their index as value, and the card's dismiss is a skip. */
 export function pendingUserInputFor(card: QuestionCard, header: string): ThreadPendingUserInput {
   return {
     requestId: RuntimeRequestId.make(card.id),
@@ -90,7 +75,6 @@ export function pendingUserInputFor(card: QuestionCard, header: string): ThreadP
   };
 }
 
-/** T3 Code's resolved answer as the protocol's: own words, or the picked indices. */
 export function questionAnswerFor(
   answer: PendingUserInputAnswer,
   usingCustomAnswer: boolean,

@@ -4,6 +4,7 @@ import {
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
+import type { QuestionAnswer } from "@garage/protocol";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { SquareIcon } from "lucide-react";
@@ -17,8 +18,7 @@ import {
   type ShownMessage,
   type ShownQuestion,
 } from "~/bots/botsModel";
-import type { BotsStore } from "~/bots/botsStore";
-import { useBotsSnapshot, useBotsStore } from "~/bots/useBots";
+import { useBotsSnapshot, useBotsStore, type BotsStore } from "~/bots/botsStore";
 import { derivePendingUserInputProgress } from "~/pendingUserInput";
 import { ComposerPendingUserInputPanel } from "../chat/ComposerPendingUserInputPanel";
 import { Button } from "../ui/button";
@@ -240,7 +240,6 @@ export function MessageComposer({
   );
 }
 
-/** A bot's question, answered the way T3 Code answers an agent's: options above, own words below. */
 function QuestionComposer({
   store,
   conversation,
@@ -257,10 +256,10 @@ function QuestionComposer({
   const [answers, setAnswers] = useState<Record<string, PendingUserInputDraftAnswer>>({});
   const [answering, setAnswering] = useState(false);
   const prompt = pendingUserInputFor(card, gt({ context: "a bot's question" })`Question`);
+  const question = prompt.questions[0]!;
   const progress = derivePendingUserInputProgress(prompt.questions, answers, 0);
-  const question = progress.activeQuestion;
 
-  const respond = (answer: Parameters<BotsStore["answerQuestion"]>[2]) => {
+  const respond = (answer: QuestionAnswer) => {
     if (answering) return;
     setAnswering(true);
     void store
@@ -285,7 +284,6 @@ function QuestionComposer({
           answers={answers}
           questionIndex={0}
           onToggleOption={(questionId, optionValue) => {
-            if (!question) return false;
             setAnswers((current) => ({
               ...current,
               [questionId]: togglePendingUserInputOptionSelection(
@@ -302,20 +300,19 @@ function QuestionComposer({
         />
       }
       value={progress.customAnswer}
-      onChange={(text) => {
-        if (!question) return;
+      onChange={(text) =>
         setAnswers((current) => ({
           ...current,
           [question.id]: setPendingUserInputCustomAnswer(question, current[question.id], text),
-        }));
-      }}
+        }))
+      }
       disabled={disabled || answering}
-      textDisabled={question?.allowCustomAnswer === false}
+      textDisabled={question.allowCustomAnswer === false}
       canSubmit={progress.canAdvance}
       placeholder={
-        question?.allowCustomAnswer === false
+        question.allowCustomAnswer === false
           ? gt`Pick an option above`
-          : question?.options.length === 0
+          : question.options.length === 0
             ? gt`Type your answer`
             : gt`Pick an option or type your own answer`
       }

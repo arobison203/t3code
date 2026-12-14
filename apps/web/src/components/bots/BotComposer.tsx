@@ -28,7 +28,6 @@ export function BotComposer({
   canSubmit?: boolean;
   /** Turns off typing but keeps the submit button, for an options-only question. */
   textDisabled?: boolean;
-  /** Shown attached above the text box, such as a question card. */
   banner?: ReactNode;
 }) {
   const gt = useGT();

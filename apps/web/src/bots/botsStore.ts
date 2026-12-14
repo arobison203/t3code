@@ -1,4 +1,5 @@
 import {
+  createClient,
   RequestError,
   type ApprovalChoice,
   type GarageClient,
@@ -7,7 +8,9 @@ import {
   type QuestionAnswer,
   type Result,
 } from "@garage/protocol";
+import { useSyncExternalStore } from "react";
 
+import { APP_VERSION } from "../branding";
 import { randomUUID } from "../lib/utils";
 import {
   activityFrom,
@@ -19,68 +22,33 @@ import {
   conversationsLoad,
   dropTransientState,
   EMPTY_BOTS_SNAPSHOT,
+  EMPTY_VIEW,
   historyLoad,
   setLoadError,
   setViewLoading,
+  settleCard,
+  updateMessages,
   upsertMessage,
   type BotsSnapshot,
   type ConversationRef,
-  type ConversationView,
   type ShownMessage,
 } from "./botsModel";
-
-/** The part of the protocol client the store uses. Tests drive the real one over a fake socket. */
-export type BotsClient = Pick<GarageClient, "connect" | "close" | "request" | "on" | "closeReason">;
-
-/** What the Bots pages read and call. */
-export interface BotsStore {
-  readonly getSnapshot: () => BotsSnapshot;
-  /** The first subscriber connects; the connection closes a little after the last one leaves. */
-  readonly subscribe: (listener: () => void) => () => void;
-  /** Loads the bots and pending cards once per connection the gateway could not resume. */
-  readonly ensureBots: () => Promise<void>;
-  /** Loads a bot's conversations, on the same terms. A failed load runs again when asked. */
-  readonly ensureConversations: (botId: string) => Promise<void>;
-  /** Loads a conversation's latest page, on the same terms. */
-  readonly ensureHistory: (ref: ConversationRef) => Promise<void>;
-  readonly loadOlder: (ref: ConversationRef) => Promise<void>;
-  /** Creates a conversation, sends its first message and returns its id. */
-  readonly startConversation: (botId: string, text: string) => Promise<string>;
-  /** Shows the message at once; the gateway's echo replaces it. */
-  readonly send: (ref: ConversationRef, text: string) => void;
-  readonly retrySend: (ref: ConversationRef, clientMessageId: string) => void;
-  readonly cancelTurn: (ref: ConversationRef) => Promise<void>;
-  readonly respondToApproval: (
-    ref: ConversationRef,
-    approvalId: string,
-    choice: ApprovalChoice,
-  ) => Promise<void>;
-  readonly answerQuestion: (
-    ref: ConversationRef,
-    questionId: string,
-    answer: QuestionAnswer,
-  ) => Promise<void>;
-  /** Marks read up to `upTo`, the newest message shown, or the conversation's last one. */
-  readonly markRead: (ref: ConversationRef, upTo?: string) => void;
-  /** Starts over with a new connection, such as after the gateway refused this one. */
-  readonly reconnect: () => void;
-}
+import { useBotsConnectionSettings, type BotsConnectionSettings } from "./botsSettings";
 
 const HISTORY_PAGE = 50;
 const CONVERSATION_PAGE = 200;
-const EMPTY_VIEW: ConversationView = { messages: [], olderCursor: null, loading: null };
 // Moving between pages unmounts one subscriber before the next mounts; keep the socket across it.
 const DISCONNECT_GRACE_MS = 5_000;
 
-export function createBotsStore(makeClient: () => BotsClient): BotsStore {
+function createBotsStore(settings: BotsConnectionSettings) {
   let snapshot = EMPTY_BOTS_SNAPSHOT;
   const listeners = new Set<() => void>();
-  let client: BotsClient | null = null;
+  let client: GarageClient | null = null;
   let stopTimer: ReturnType<typeof setTimeout> | null = null;
-  // What this connection has loaded. Cleared when the gateway can't resume, so pages refetch.
+  // Loads done on this connection. Cleared when the gateway can't resume, so everything refetches.
   const requested = new Set<string>();
-  // The message each conversation was last marked read up to, so a count the gateway keeps above
-  // zero for a message not shown yet does not send the same read.mark again.
+  // Per conversation, the message last marked read. The gateway can keep a count above zero for a
+  // message not shown yet; without this, every count update would send the same read.mark again.
   const markedRead = new Map<string, string>();
 
   const update = (change: (current: BotsSnapshot) => BotsSnapshot) => {
@@ -95,7 +63,7 @@ export function createBotsStore(makeClient: () => BotsClient): BotsStore {
       ? client.request(op, params)
       : Promise.reject(new RequestError("closed", "Not connected to the gateway"));
 
-  /** Runs a load once per connection. A failure is shown, and asking again retries it. */
+  /** Loads once per connection. A failure is shown, and calling again retries. */
   const once = (key: string, load: () => Promise<void>): Promise<void> => {
     if (snapshot.connection.status !== "open" || requested.has(key)) return Promise.resolve();
     requested.add(key);
@@ -106,37 +74,17 @@ export function createBotsStore(makeClient: () => BotsClient): BotsStore {
     });
   };
 
-  const updateMessages = (
-    current: BotsSnapshot,
-    ref: ConversationRef,
-    change: (messages: ReadonlyArray<ShownMessage>) => ReadonlyArray<ShownMessage>,
-  ): BotsSnapshot => {
-    const key = conversationKey(ref);
-    const view = current.views[key] ?? EMPTY_VIEW;
-    return {
-      ...current,
-      views: { ...current.views, [key]: { ...view, messages: change(view.messages) } },
-    };
-  };
-
   const dispatch = (ref: ConversationRef, message: ShownMessage) => {
     const clientMessageId = message.clientMessageId ?? "";
-    update((s) =>
-      updateMessages(s, ref, (messages) =>
-        upsertMessage(messages, { ...message, status: "sending" }),
-      ),
-    );
+    const setMessage = (next: ShownMessage) =>
+      update((s) => updateMessages(s, ref, (messages) => upsertMessage(messages, next)));
+    setMessage({ ...message, status: "sending" });
     request("message.send", { ...ref, clientMessageId, text: message.text }).then(
-      (result) =>
-        update((s) =>
-          updateMessages(s, ref, (messages) =>
-            upsertMessage(messages, { ...result.message, status: "final" }),
-          ),
-        ),
+      (result) => setMessage({ ...result.message, status: "final" }),
       () =>
         update((s) =>
           updateMessages(s, ref, (messages) =>
-            // The echo may have landed before the request failed; the stored copy wins.
+            // The echo can land before the request fails; the stored copy wins.
             messages.map((m) =>
               m.clientMessageId === clientMessageId && m.status !== "final"
                 ? { ...m, status: "failed" }
@@ -176,15 +124,18 @@ export function createBotsStore(makeClient: () => BotsClient): BotsStore {
   };
 
   const stop = () => {
-    const current = client;
+    client?.close();
     client = null;
-    current?.close();
     requested.clear();
     markedRead.clear();
   };
 
   const start = () => {
-    const current = makeClient();
+    const current = createClient({
+      url: settings.url,
+      token: settings.token,
+      client: { name: "t3code-bots", version: APP_VERSION },
+    });
     client = current;
     current.on("state", (state) => {
       if (client !== current) return;
@@ -211,7 +162,7 @@ export function createBotsStore(makeClient: () => BotsClient): BotsStore {
 
   return {
     getSnapshot: () => snapshot,
-    subscribe: (listener) => {
+    subscribe: (listener: () => void) => {
       listeners.add(listener);
       if (stopTimer !== null) {
         clearTimeout(stopTimer);
@@ -229,7 +180,7 @@ export function createBotsStore(makeClient: () => BotsClient): BotsStore {
       };
     },
     ensureBots,
-    ensureConversations: (botId) =>
+    ensureConversations: (botId: string) =>
       once(conversationsLoad(botId), async () => {
         if (!snapshot.conversations[botId]) {
           update((s) => ({ ...s, conversations: { ...s.conversations, [botId]: null } }));
@@ -241,7 +192,7 @@ export function createBotsStore(makeClient: () => BotsClient): BotsStore {
           activity: activityFrom(s.activity, result.conversations),
         }));
       }),
-    ensureHistory: (ref) =>
+    ensureHistory: (ref: ConversationRef) =>
       once(historyLoad(ref), async () => {
         const shown = new Set(snapshot.views[conversationKey(ref)]?.messages.map((m) => m.id));
         update((s) => setViewLoading(s, ref, "latest"));
@@ -253,7 +204,7 @@ export function createBotsStore(makeClient: () => BotsClient): BotsStore {
           throw error;
         }
       }),
-    loadOlder: async (ref) => {
+    loadOlder: async (ref: ConversationRef) => {
       const view = snapshot.views[conversationKey(ref)];
       const cursor = view?.olderCursor;
       if (snapshot.connection.status !== "open" || !cursor || view.loading !== null) return;
@@ -266,11 +217,12 @@ export function createBotsStore(makeClient: () => BotsClient): BotsStore {
         console.warn("[bots] older history failed", error);
       }
     },
-    startConversation: async (botId, text) => {
+    /** Creates a conversation, sends its first message and returns its id. */
+    startConversation: async (botId: string, text: string) => {
       const title = text.split("\n", 1)[0]!.trim().slice(0, 80);
       const { conversation } = await request("conversations.create", { botId, title });
       const ref = { botId, conversationId: conversation.id };
-      // A new conversation has no history to fetch; its first message is on its way.
+      // Nothing to fetch yet, and a fetch could race the first message.
       requested.add(historyLoad(ref));
       update((s) => {
         const list = s.conversations[botId];
@@ -289,38 +241,25 @@ export function createBotsStore(makeClient: () => BotsClient): BotsStore {
       return conversation.id;
     },
     send,
-    retrySend: (ref, clientMessageId) => {
+    retrySend: (ref: ConversationRef, clientMessageId: string) => {
       const failed = snapshot.views[conversationKey(ref)]?.messages.find(
         (m) => m.clientMessageId === clientMessageId && m.status === "failed",
       );
       if (failed) dispatch(ref, failed);
     },
-    cancelTurn: async (ref) => {
+    cancelTurn: async (ref: ConversationRef) => {
       await request("turn.cancel", ref);
     },
-    respondToApproval: async (ref, approvalId, choice) => {
+    respondToApproval: async (ref: ConversationRef, approvalId: string, choice: ApprovalChoice) => {
       const { outcome } = await request("approval.respond", { ...ref, approvalId, choice });
-      update((s) =>
-        applyEvent(s, {
-          type: "event",
-          seq: 0,
-          event: "approval.resolved",
-          data: { ...ref, approvalId, outcome },
-        }),
-      );
+      update((s) => settleCard(s, "approvals", ref, approvalId, outcome));
     },
-    answerQuestion: async (ref, questionId, answer) => {
+    answerQuestion: async (ref: ConversationRef, questionId: string, answer: QuestionAnswer) => {
       const { outcome } = await request("question.respond", { ...ref, questionId, answer });
-      update((s) =>
-        applyEvent(s, {
-          type: "event",
-          seq: 0,
-          event: "question.resolved",
-          data: { ...ref, questionId, outcome },
-        }),
-      );
+      update((s) => settleCard(s, "questions", ref, questionId, outcome));
     },
-    markRead: (ref, upTo) => {
+    /** Marks read up to `upTo` (the newest message shown), else the conversation's last one. */
+    markRead: (ref: ConversationRef, upTo: string | undefined) => {
       const conversation = snapshot.conversations[ref.botId]?.find(
         (c) => c.id === ref.conversationId,
       );
@@ -345,6 +284,7 @@ export function createBotsStore(makeClient: () => BotsClient): BotsStore {
         },
       );
     },
+    /** After a refusal the client stops for good; this starts a new one. */
     reconnect: () => {
       if (!client) return;
       stop();
@@ -352,4 +292,31 @@ export function createBotsStore(makeClient: () => BotsClient): BotsStore {
       start();
     },
   };
+}
+
+export type BotsStore = ReturnType<typeof createBotsStore>;
+
+let current: { readonly key: string; readonly store: BotsStore } | null = null;
+
+function storeFor(settings: BotsConnectionSettings): BotsStore {
+  const key = JSON.stringify([settings.url, settings.token]);
+  if (current?.key !== key) current = { key, store: createBotsStore(settings) };
+  return current.store;
+}
+
+/** The store for the saved gateway settings, or null until they are entered. */
+export function useBotsStore(): BotsStore | null {
+  const [settings] = useBotsConnectionSettings();
+  return settings ? storeFor(settings) : null;
+}
+
+const subscribeNothing = () => () => {};
+
+/**
+ * Subscribing keeps the connection open. `select` must return a primitive or a part of the
+ * snapshot as is, so a streaming reply re-renders only what reads that conversation.
+ */
+export function useBotsSnapshot<T>(store: BotsStore | null, select: (snapshot: BotsSnapshot) => T) {
+  const read = () => select(store?.getSnapshot() ?? EMPTY_BOTS_SNAPSHOT);
+  return useSyncExternalStore(store?.subscribe ?? subscribeNothing, read, read);
 }
