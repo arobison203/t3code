@@ -116,6 +116,7 @@ afterEach(() => {
 
 describe("createBotsStore", () => {
   it("loads bots and pending cards on connect, then a conversation's history", async () => {
+    vi.useFakeTimers();
     const { snapshot, unsubscribe } = await setupLoaded();
     expect(snapshot().connection.status).toBe("open");
     expect(snapshot().bots?.map((bot) => [bot.name, bot.unreadCount])).toEqual([["Hannah", 2]]);
@@ -127,6 +128,7 @@ describe("createBotsStore", () => {
       "m_0002",
     ]);
     unsubscribe();
+    vi.runAllTimers();
     expect(snapshot().connection.status).toBe("idle");
   });
 
@@ -169,6 +171,9 @@ describe("createBotsStore", () => {
         clientMessageId,
       },
     });
+    // The socket drops before the response: the stored echo stays, not a "not sent" copy.
+    gateway.drop();
+    await Promise.resolve();
     const messages = snapshot().views[key]?.messages ?? [];
     expect(messages.filter((m) => m.clientMessageId === clientMessageId)).toEqual([
       expect.objectContaining({ id: "m_0100", status: "final" }),
@@ -198,8 +203,8 @@ describe("createBotsStore", () => {
 
   it("marks the newest message read and follows the gateway's unread counts", async () => {
     const { store, snapshot, gateway } = await setupLoaded();
-    store.markRead(calendar);
-    store.markRead(calendar);
+    store.markRead(calendar, "m_0002");
+    store.markRead(calendar, "m_0002");
     expect(gateway.requests("read.mark").map((r) => r.params)).toEqual([
       { botId: "hannah", conversationId: "c_7f3a", messageId: "m_0002" },
     ]);
@@ -208,6 +213,9 @@ describe("createBotsStore", () => {
     gateway.event(unreadEvent, { unreadCount: 3, botUnreadCount: 3 });
     expect(snapshot().conversations.hannah?.[0]?.unreadCount).toBe(3);
     expect(snapshot().bots?.[0]?.unreadCount).toBe(3);
+    // Still unread up to the same message (the newer one isn't shown yet): don't ask again.
+    store.markRead(calendar, "m_0002");
+    expect(gateway.requests("read.mark")).toHaveLength(1);
   });
 
   it("settles a card answered on another device", async () => {

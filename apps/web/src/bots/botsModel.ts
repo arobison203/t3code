@@ -57,6 +57,8 @@ export interface BotsSnapshot {
   readonly approvals: Readonly<Record<string, ReadonlyArray<ShownApproval>>>;
   readonly questions: Readonly<Record<string, ReadonlyArray<ShownQuestion>>>;
   readonly activity: Readonly<Record<string, Activity>>;
+  /** Why a load failed: "bots", `conversationsLoad(botId)` or `historyLoad(ref)`. */
+  readonly loadErrors: Readonly<Record<string, string>>;
 }
 
 export const EMPTY_BOTS_SNAPSHOT: BotsSnapshot = {
@@ -67,13 +69,38 @@ export const EMPTY_BOTS_SNAPSHOT: BotsSnapshot = {
   approvals: {},
   questions: {},
   activity: {},
+  loadErrors: {},
 };
 
 export function conversationKey(ref: ConversationRef): string {
   return `${ref.botId}\u0000${ref.conversationId}`;
 }
 
+export const conversationsLoad = (botId: string) => `conversations:${botId}`;
+export const historyLoad = (ref: ConversationRef) => `history:${conversationKey(ref)}`;
+
+export function setLoadError(snapshot: BotsSnapshot, key: string, error: string | null) {
+  if ((snapshot.loadErrors[key] ?? null) === error) return snapshot;
+  const { [key]: _cleared, ...rest } = snapshot.loadErrors;
+  return { ...snapshot, loadErrors: error === null ? rest : { ...rest, [key]: error } };
+}
+
 const keyOf = (data: { botId: string; conversationId: string }) => conversationKey(data);
+
+/** A conversation's own `activity` field, for a turn that started before this window saw it. */
+export function activityFrom(
+  current: Readonly<Record<string, Activity>>,
+  conversations: ReadonlyArray<Conversation>,
+): Readonly<Record<string, Activity>> {
+  const next = { ...current };
+  for (const conversation of conversations) {
+    const key = conversationKey({ botId: conversation.botId, conversationId: conversation.id });
+    if (next[key]?.state !== conversation.activity) {
+      next[key] = { state: conversation.activity, status: null };
+    }
+  }
+  return next;
+}
 
 function upsertById<T extends { readonly id: string }>(
   list: ReadonlyArray<T>,
@@ -159,10 +186,12 @@ export function applyEvent(snapshot: BotsSnapshot, frame: EventFrame): BotsSnaps
       }));
     case "conversation": {
       const { conversation } = frame.data;
+      const activity = activityFrom(snapshot.activity, [conversation]);
       const list = snapshot.conversations[conversation.botId];
-      if (!list) return snapshot;
+      if (!list) return { ...snapshot, activity };
       return {
         ...snapshot,
+        activity,
         conversations: {
           ...snapshot.conversations,
           [conversation.botId]: byUpdatedAt(upsertById(list, conversation)),
@@ -268,11 +297,15 @@ export function applyHistoryPage(
   if (older) {
     messages = [...paged.filter((m) => !current.some((c) => c.id === m.id)), ...current];
   } else {
-    const kept = current.filter(
-      (m) =>
-        !pagedIds.has(m.id) &&
-        (m.status === "sending" || m.status === "failed" || !shownWhenRequested.has(m.id)),
-    );
+    const pagedSends = new Set(paged.flatMap((m) => m.clientMessageId ?? []));
+    const kept = current.filter((m) => {
+      if (pagedIds.has(m.id)) return false;
+      // An unsent copy whose send the gateway stored anyway gives way to the stored one.
+      if (m.status === "sending" || m.status === "failed") {
+        return m.clientMessageId === undefined || !pagedSends.has(m.clientMessageId);
+      }
+      return !shownWhenRequested.has(m.id);
+    });
     messages = kept.reduce(upsertMessage, paged as ReadonlyArray<ShownMessage>);
   }
   return {

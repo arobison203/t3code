@@ -3,7 +3,7 @@ import { T, useGT, Var } from "gt-react";
 import { SettingsIcon, SquarePenIcon } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 
-import type { BotsConnection } from "~/bots/botsModel";
+import { conversationsLoad, type BotsConnection } from "~/bots/botsModel";
 import { useBotsSnapshot, useBotsStore } from "~/bots/useBots";
 import { isElectron } from "~/env";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
@@ -21,6 +21,7 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { LoadFailure } from "./LoadFailure";
 
 const ROW_CLASS =
   "flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
@@ -204,6 +205,7 @@ function BotList({ hidden }: { hidden: boolean }) {
   const gt = useGT();
   const store = useBotsStore();
   const bots = useBotsSnapshot(store, (s) => s.bots);
+  const loadError = useBotsSnapshot(store, (s) => s.loadErrors.bots);
   return (
     <nav
       aria-label={gt`Bots`}
@@ -212,7 +214,9 @@ function BotList({ hidden }: { hidden: boolean }) {
         hidden && "max-lg:hidden",
       )}
     >
-      {bots === null ? (
+      {loadError ? (
+        <LoadFailure message={loadError} onRetry={() => void store?.ensureBots()} />
+      ) : bots === null ? (
         <div className="flex justify-center py-6 text-muted-foreground">
           <Spinner />
         </div>
@@ -250,6 +254,7 @@ function ConversationList({ botId, hidden }: { botId: string; hidden: boolean })
   const store = useBotsStore();
   const connected = useBotsSnapshot(store, (s) => s.connection.status === "open");
   const conversations = useBotsSnapshot(store, (s) => s.conversations[botId]);
+  const loadError = useBotsSnapshot(store, (s) => s.loadErrors[conversationsLoad(botId)]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the gateway for the bot's conversations once per connection
   useEffect(() => {
@@ -283,7 +288,9 @@ function ConversationList({ botId, hidden }: { botId: string; hidden: boolean })
         />
       </div>
       <div className="flex flex-col gap-0.5 p-2 pt-0">
-        {conversations === undefined || conversations === null ? (
+        {loadError ? (
+          <LoadFailure message={loadError} onRetry={() => void store?.ensureConversations(botId)} />
+        ) : conversations === undefined || conversations === null ? (
           <div className="flex justify-center py-6 text-muted-foreground">
             <Spinner />
           </div>

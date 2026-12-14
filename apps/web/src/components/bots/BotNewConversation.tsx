@@ -36,18 +36,19 @@ export function BotNewConversation({ botId }: { botId: string }) {
           onSend={(text) => {
             if (!store) return;
             setStarting(true);
-            void store
+            return store
               .startConversation(botId, text)
               .then((conversationId) =>
                 navigate({ to: "/bots/$botId/$conversationId", params: { botId, conversationId } }),
               )
-              .catch((error: unknown) =>
+              .catch((error: unknown) => {
                 toastManager.add({
                   type: "error",
                   title: gt`Could not start the conversation`,
                   description: error instanceof Error ? error.message : undefined,
-                }),
-              )
+                });
+                throw error;
+              })
               .finally(() => setStarting(false));
           }}
         />

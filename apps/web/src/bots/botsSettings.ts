@@ -27,3 +27,14 @@ export function isGatewayUrl(value: string): boolean {
     return false;
   }
 }
+
+/** A page served over HTTPS (the hosted web app) can't open a plain `ws://` socket off-machine. */
+export function isBlockedInsecureGateway(value: string): boolean {
+  if (typeof location === "undefined" || location.protocol !== "https:") return false;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "ws:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  } catch {
+    return false;
+  }
+}

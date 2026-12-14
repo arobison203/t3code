@@ -9,15 +9,18 @@ import {
 } from "@garage/protocol";
 
 import { randomUUID } from "../lib/utils";
-
 import {
+  activityFrom,
   applyEvent,
   applyHistoryPage,
   applyPendingCards,
   applyUnread,
   conversationKey,
+  conversationsLoad,
   dropTransientState,
   EMPTY_BOTS_SNAPSHOT,
+  historyLoad,
+  setLoadError,
   setViewLoading,
   upsertMessage,
   type BotsSnapshot,
@@ -32,9 +35,11 @@ export type BotsClient = Pick<GarageClient, "connect" | "close" | "request" | "o
 /** What the Bots pages read and call. */
 export interface BotsStore {
   readonly getSnapshot: () => BotsSnapshot;
-  /** The first subscriber connects and the last one disconnects. */
+  /** The first subscriber connects; the connection closes a little after the last one leaves. */
   readonly subscribe: (listener: () => void) => () => void;
-  /** Loads a bot's conversations once per connection the gateway could not resume. */
+  /** Loads the bots and pending cards once per connection the gateway could not resume. */
+  readonly ensureBots: () => Promise<void>;
+  /** Loads a bot's conversations, on the same terms. A failed load runs again when asked. */
   readonly ensureConversations: (botId: string) => Promise<void>;
   /** Loads a conversation's latest page, on the same terms. */
   readonly ensureHistory: (ref: ConversationRef) => Promise<void>;
@@ -55,7 +60,8 @@ export interface BotsStore {
     questionId: string,
     answer: QuestionAnswer,
   ) => Promise<void>;
-  readonly markRead: (ref: ConversationRef) => void;
+  /** Marks read up to `upTo`, the newest message shown, or the conversation's last one. */
+  readonly markRead: (ref: ConversationRef, upTo?: string) => void;
   /** Starts over with a new connection, such as after the gateway refused this one. */
   readonly reconnect: () => void;
 }
@@ -63,13 +69,19 @@ export interface BotsStore {
 const HISTORY_PAGE = 50;
 const CONVERSATION_PAGE = 200;
 const EMPTY_VIEW: ConversationView = { messages: [], olderCursor: null, loading: null };
+// Moving between pages unmounts one subscriber before the next mounts; keep the socket across it.
+const DISCONNECT_GRACE_MS = 5_000;
 
 export function createBotsStore(makeClient: () => BotsClient): BotsStore {
   let snapshot = EMPTY_BOTS_SNAPSHOT;
   const listeners = new Set<() => void>();
   let client: BotsClient | null = null;
+  let stopTimer: ReturnType<typeof setTimeout> | null = null;
   // What this connection has loaded. Cleared when the gateway can't resume, so pages refetch.
   const requested = new Set<string>();
+  // The message each conversation was last marked read up to, so a count the gateway keeps above
+  // zero for a message not shown yet does not send the same read.mark again.
+  const markedRead = new Map<string, string>();
 
   const update = (change: (current: BotsSnapshot) => BotsSnapshot) => {
     const next = change(snapshot);
@@ -83,35 +95,55 @@ export function createBotsStore(makeClient: () => BotsClient): BotsStore {
       ? client.request(op, params)
       : Promise.reject(new RequestError("closed", "Not connected to the gateway"));
 
-  /** Runs a load once per connection; a failed one may run again. */
+  /** Runs a load once per connection. A failure is shown, and asking again retries it. */
   const once = (key: string, load: () => Promise<void>): Promise<void> => {
     if (snapshot.connection.status !== "open" || requested.has(key)) return Promise.resolve();
     requested.add(key);
+    update((s) => setLoadError(s, key, null));
     return load().catch((error: unknown) => {
       requested.delete(key);
-      console.warn("[bots] load failed", key, error);
+      update((s) => setLoadError(s, key, error instanceof Error ? error.message : String(error)));
     });
   };
 
-  const setMessage = (ref: ConversationRef, message: ShownMessage) =>
-    update((current) => {
-      const key = conversationKey(ref);
-      const view = current.views[key] ?? EMPTY_VIEW;
-      return {
-        ...current,
-        views: {
-          ...current.views,
-          [key]: { ...view, messages: upsertMessage(view.messages, message) },
-        },
-      };
-    });
+  const updateMessages = (
+    current: BotsSnapshot,
+    ref: ConversationRef,
+    change: (messages: ReadonlyArray<ShownMessage>) => ReadonlyArray<ShownMessage>,
+  ): BotsSnapshot => {
+    const key = conversationKey(ref);
+    const view = current.views[key] ?? EMPTY_VIEW;
+    return {
+      ...current,
+      views: { ...current.views, [key]: { ...view, messages: change(view.messages) } },
+    };
+  };
 
   const dispatch = (ref: ConversationRef, message: ShownMessage) => {
     const clientMessageId = message.clientMessageId ?? "";
-    setMessage(ref, { ...message, status: "sending" });
+    update((s) =>
+      updateMessages(s, ref, (messages) =>
+        upsertMessage(messages, { ...message, status: "sending" }),
+      ),
+    );
     request("message.send", { ...ref, clientMessageId, text: message.text }).then(
-      (result) => setMessage(ref, { ...result.message, status: "final" }),
-      () => setMessage(ref, { ...message, status: "failed" }),
+      (result) =>
+        update((s) =>
+          updateMessages(s, ref, (messages) =>
+            upsertMessage(messages, { ...result.message, status: "final" }),
+          ),
+        ),
+      () =>
+        update((s) =>
+          updateMessages(s, ref, (messages) =>
+            // The echo may have landed before the request failed; the stored copy wins.
+            messages.map((m) =>
+              m.clientMessageId === clientMessageId && m.status !== "final"
+                ? { ...m, status: "failed" }
+                : m,
+            ),
+          ),
+        ),
     );
   };
 
@@ -130,11 +162,25 @@ export function createBotsStore(makeClient: () => BotsClient): BotsStore {
     });
   };
 
+  const ensureBots = async () => {
+    await Promise.all([
+      once("bots", async () => {
+        const { bots } = await request("bots.list", {});
+        update((s) => ({ ...s, bots }));
+      }),
+      once("cards", async () => {
+        const cards = await request("cards.list", {});
+        update((s) => applyPendingCards(s, cards));
+      }),
+    ]);
+  };
+
   const stop = () => {
     const current = client;
     client = null;
     current?.close();
     requested.clear();
+    markedRead.clear();
   };
 
   const start = () => {
@@ -153,15 +199,9 @@ export function createBotsStore(makeClient: () => BotsClient): BotsStore {
     current.on("ready", (welcome) => {
       if (client !== current || welcome.resumed) return;
       requested.clear();
+      markedRead.clear();
       update(dropTransientState);
-      void once("bots", async () => {
-        const { bots } = await current.request("bots.list", {});
-        update((s) => ({ ...s, bots }));
-      });
-      void once("cards", async () => {
-        const cards = await current.request("cards.list", {});
-        update((s) => applyPendingCards(s, cards));
-      });
+      void ensureBots();
     });
     current.on("event", (frame) => {
       if (client === current) update((s) => applyEvent(s, frame));
@@ -173,15 +213,24 @@ export function createBotsStore(makeClient: () => BotsClient): BotsStore {
     getSnapshot: () => snapshot,
     subscribe: (listener) => {
       listeners.add(listener);
-      if (listeners.size === 1) start();
+      if (stopTimer !== null) {
+        clearTimeout(stopTimer);
+        stopTimer = null;
+      } else if (listeners.size === 1) {
+        start();
+      }
       return () => {
         if (!listeners.delete(listener) || listeners.size > 0) return;
-        stop();
-        snapshot = EMPTY_BOTS_SNAPSHOT;
+        stopTimer = setTimeout(() => {
+          stopTimer = null;
+          stop();
+          snapshot = EMPTY_BOTS_SNAPSHOT;
+        }, DISCONNECT_GRACE_MS);
       };
     },
+    ensureBots,
     ensureConversations: (botId) =>
-      once(`conversations:${botId}`, async () => {
+      once(conversationsLoad(botId), async () => {
         if (!snapshot.conversations[botId]) {
           update((s) => ({ ...s, conversations: { ...s.conversations, [botId]: null } }));
         }
@@ -189,10 +238,11 @@ export function createBotsStore(makeClient: () => BotsClient): BotsStore {
         update((s) => ({
           ...s,
           conversations: { ...s.conversations, [botId]: result.conversations },
+          activity: activityFrom(s.activity, result.conversations),
         }));
       }),
     ensureHistory: (ref) =>
-      once(`history:${conversationKey(ref)}`, async () => {
+      once(historyLoad(ref), async () => {
         const shown = new Set(snapshot.views[conversationKey(ref)]?.messages.map((m) => m.id));
         update((s) => setViewLoading(s, ref, "latest"));
         try {
@@ -221,7 +271,7 @@ export function createBotsStore(makeClient: () => BotsClient): BotsStore {
       const { conversation } = await request("conversations.create", { botId, title });
       const ref = { botId, conversationId: conversation.id };
       // A new conversation has no history to fetch; its first message is on its way.
-      requested.add(`history:${conversationKey(ref)}`);
+      requested.add(historyLoad(ref));
       update((s) => {
         const list = s.conversations[botId];
         return {
@@ -270,22 +320,15 @@ export function createBotsStore(makeClient: () => BotsClient): BotsStore {
         }),
       );
     },
-    reconnect: () => {
-      if (listeners.size === 0) return;
-      stop();
-      update(() => EMPTY_BOTS_SNAPSHOT);
-      start();
-    },
-    markRead: (ref) => {
+    markRead: (ref, upTo) => {
       const conversation = snapshot.conversations[ref.botId]?.find(
         (c) => c.id === ref.conversationId,
       );
       if (!conversation || conversation.unreadCount === 0) return;
-      const shown = snapshot.views[conversationKey(ref)]?.messages.findLast(
-        (m) => m.status === "final",
-      );
-      const messageId = shown?.id ?? conversation.lastMessage?.id;
-      if (!messageId) return;
+      const messageId = upTo ?? conversation.lastMessage?.id;
+      const key = conversationKey(ref);
+      if (!messageId || markedRead.get(key) === messageId) return;
+      markedRead.set(key, messageId);
       const botUnread = snapshot.bots?.find((bot) => bot.id === ref.botId)?.unreadCount ?? 0;
       update((s) =>
         applyUnread(s, {
@@ -296,8 +339,17 @@ export function createBotsStore(makeClient: () => BotsClient): BotsStore {
       );
       request("read.mark", { ...ref, messageId }).then(
         (counts) => update((s) => applyUnread(s, { ...ref, ...counts })),
-        (error: unknown) => console.warn("[bots] read.mark failed", error),
+        (error: unknown) => {
+          markedRead.delete(key);
+          console.warn("[bots] read.mark failed", error);
+        },
       );
+    },
+    reconnect: () => {
+      if (!client) return;
+      stop();
+      update(() => EMPTY_BOTS_SNAPSHOT);
+      start();
     },
   };
 }

@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 
 import {
   conversationKey,
+  historyLoad,
   type ConversationRef,
   type ShownApproval,
   type ShownMessage,
@@ -25,6 +26,7 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { BotComposer } from "./BotComposer";
 import { BotApproval, BotMessage, BotQuestion } from "./BotTimelineItem";
+import { LoadFailure } from "./LoadFailure";
 import { approvalChoiceFor, pendingUserInputFor, questionAnswerFor } from "./botsPresentation";
 
 // The question card renders its text with ChatMarkdown, which takes a thread. No environment
@@ -39,7 +41,10 @@ type Row =
   | { readonly kind: "approval"; readonly item: ShownApproval }
   | { readonly kind: "question"; readonly item: ShownQuestion };
 
-/** Messages in gateway order, with each card placed before the first message newer than it. */
+/**
+ * Messages in gateway order, with each card placed before the first stored message newer than it.
+ * Only the gateway's own timestamps are compared: local sends and drafts carry this clock's.
+ */
 function timelineRows(
   messages: ReadonlyArray<ShownMessage>,
   approvals: ReadonlyArray<ShownApproval>,
@@ -48,11 +53,15 @@ function timelineRows(
   const cards: Row[] = [
     ...approvals.map((item) => ({ kind: "approval" as const, item })),
     ...questions.map((item) => ({ kind: "question" as const, item })),
-  ].toSorted((a, b) => a.item.createdAt.localeCompare(b.item.createdAt));
+  ].toSorted((a, b) => Date.parse(a.item.createdAt) - Date.parse(b.item.createdAt));
   const rows: Row[] = [];
   let next = 0;
   for (const item of messages) {
-    while (next < cards.length && cards[next]!.item.createdAt < item.createdAt) {
+    while (
+      item.status === "final" &&
+      next < cards.length &&
+      Date.parse(cards[next]!.item.createdAt) < Date.parse(item.createdAt)
+    ) {
       rows.push(cards[next]!);
       next++;
     }
@@ -91,6 +100,11 @@ export function BotConversationView({ botId, conversationId }: ConversationRef) 
     store,
     (s) => s.conversations[botId]?.find((c) => c.id === conversationId)?.unreadCount ?? 0,
   );
+  const newestShown = useBotsSnapshot(
+    store,
+    (s) => s.views[key]?.messages.findLast((m) => m.status === "final")?.id,
+  );
+  const loadError = useBotsSnapshot(store, (s) => s.loadErrors[historyLoad(ref)]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the gateway for the conversation's latest page once per connection
   useEffect(() => {
@@ -99,8 +113,8 @@ export function BotConversationView({ botId, conversationId }: ConversationRef) 
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the gateway the open conversation was read, including results that land while it is open
   useEffect(() => {
-    if (connected && unread > 0) store?.markRead({ botId, conversationId });
-  }, [store, connected, unread, botId, conversationId]);
+    if (connected && unread > 0) store?.markRead({ botId, conversationId }, newestShown);
+  }, [store, connected, unread, newestShown, botId, conversationId]);
 
   const rows = timelineRows(view?.messages ?? NO_MESSAGES, approvals, questions);
   const pendingQuestion = questions.find((card) => card.outcome === null);
@@ -125,7 +139,9 @@ export function BotConversationView({ botId, conversationId }: ConversationRef) 
                 </Button>
               </div>
             ) : null}
-            {view === undefined || view.loading === "latest" ? (
+            {loadError ? (
+              <LoadFailure message={loadError} onRetry={() => void store?.ensureHistory(ref)} />
+            ) : view === undefined || view.loading === "latest" ? (
               <div className="flex justify-center py-8 text-muted-foreground">
                 <Spinner />
               </div>
@@ -205,7 +221,8 @@ export function MessageComposer({
 }: {
   disabled: boolean;
   placeholder: string;
-  onSend: (text: string) => void;
+  /** A rejection puts the text back. */
+  onSend: (text: string) => void | Promise<unknown>;
 }) {
   const [text, setText] = useState("");
   return (
@@ -215,8 +232,9 @@ export function MessageComposer({
       disabled={disabled}
       placeholder={placeholder}
       onSubmit={() => {
-        onSend(text.trim());
+        const sent = text.trim();
         setText("");
+        void Promise.resolve(onSend(sent)).catch(() => setText((current) => current || sent));
       }}
     />
   );

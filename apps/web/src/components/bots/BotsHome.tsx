@@ -2,7 +2,11 @@ import { T, useGT } from "gt-react";
 import { BotIcon } from "lucide-react";
 import { useState } from "react";
 
-import { isGatewayUrl, useBotsConnectionSettings } from "~/bots/botsSettings";
+import {
+  isBlockedInsecureGateway,
+  isGatewayUrl,
+  useBotsConnectionSettings,
+} from "~/bots/botsSettings";
 import { PageEmptyState } from "../PageEmptyState";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -35,9 +39,10 @@ function ConnectionForm() {
   const [url, setUrl] = useState(settings?.url ?? "");
   const [token, setToken] = useState(settings?.token ?? "");
   const urlInvalid = url.trim().length > 0 && !isGatewayUrl(url);
+  const urlBlocked = isBlockedInsecureGateway(url);
   const unchanged =
     settings !== null && settings.url === url.trim() && settings.token === token.trim();
-  const canSave = isGatewayUrl(url) && token.trim().length > 0 && !unchanged;
+  const canSave = isGatewayUrl(url) && !urlBlocked && token.trim().length > 0 && !unchanged;
 
   return (
     <form
@@ -57,13 +62,20 @@ function ConnectionForm() {
           placeholder="ws://10.0.0.2:8765"
           autoComplete="off"
           spellCheck={false}
-          aria-invalid={urlInvalid || undefined}
+          aria-invalid={urlInvalid || urlBlocked || undefined}
           onChange={(event) => setUrl(event.target.value)}
         />
         {urlInvalid ? (
           <p className="text-destructive-foreground text-xs">
             <T>
               Use a <code>ws://</code> or <code>wss://</code> address.
+            </T>
+          </p>
+        ) : urlBlocked ? (
+          <p className="text-destructive-foreground text-xs">
+            <T>
+              This page is served over HTTPS, so the browser blocks <code>ws://</code> addresses.
+              Use a <code>wss://</code> address, or the desktop app.
             </T>
           </p>
         ) : null}
