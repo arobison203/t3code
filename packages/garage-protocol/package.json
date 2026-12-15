@@ -2,7 +2,7 @@
   "name": "@garage/protocol",
   "version": "0.1.0",
   "private": true,
-  "description": "Wire protocol between the garage Hermes gateway and its clients: types and a WebSocket client. A copy of garage/protocol in the homelab repo.",
+  "description": "Wire protocol between the garage Hermes gateway and its clients: types and a WebSocket client. A copy of machines/modules/hosts/bots/_garage/protocol in the homelab repo.",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
