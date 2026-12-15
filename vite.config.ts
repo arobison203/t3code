@@ -353,6 +353,8 @@ export default defineConfig({
     ignorePatterns: [
       ".repos/**",
       "infra/task-cache/vendor/**",
+      // A copy of garage's protocol (homelab: machines/modules/hosts/bots/_garage/protocol), kept as it is there.
+      "packages/garage-protocol/**",
       // Macroscope requires one glob per line; Markdown formatting corrupts it.
       ".macroscope/ignore.md",
       ".alchemy",
@@ -391,6 +393,8 @@ export default defineConfig({
       ".repos",
       ".repos/**",
       "infra/task-cache/vendor/**",
+      // A copy of garage's protocol (homelab: machines/modules/hosts/bots/_garage/protocol), kept as it is there.
+      "packages/garage-protocol/**",
       "dist",
       "dist-electron",
       "node_modules",
