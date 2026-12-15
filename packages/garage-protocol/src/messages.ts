@@ -1,0 +1,497 @@
+// Wire types for the garage protocol. PROTOCOL.md is the prose spec.
+
+/** Major protocol version. Breaking changes bump it; additive ones add a feature flag. */
+export const PROTOCOL_VERSION = 1;
+
+/** ISO 8601 UTC timestamp, e.g. "2026-12-14T09:30:00.000Z". */
+export type Timestamp = string;
+
+// ── Domain objects ─────────────────────────────────────────────────────────
+
+/** A bot is a Hermes profile. `id` is the profile name. */
+export interface Bot {
+  id: string;
+  name: string;
+  /** Messages from the bot not yet read, summed over its conversations. */
+  unreadCount: number;
+  /** The Hermes profile's avatar as a data URL (PNG, JPEG or WebP), or null. */
+  avatar: string | null;
+}
+
+export const ACTIVITY_STATES = ["idle", "working"] as const;
+export type ActivityState = (typeof ACTIVITY_STATES)[number];
+
+export interface Conversation {
+  id: string;
+  botId: string;
+  title: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+  /** Last message in the conversation, for list previews. */
+  lastMessage: Message | null;
+  unreadCount: number;
+  lastReadMessageId: string | null;
+  activity: ActivityState;
+}
+
+export const ROLES = ["user", "assistant", "system"] as const;
+export type Role = (typeof ROLES)[number];
+
+/**
+ * Why a message exists. Notification rules match on this (`NOTIFY_KINDS`).
+ * - chat: a user message, or the bot's reply to one
+ * - cron: a scheduled job's result (Hermes `deliver=<this channel>`)
+ * - proactive: the bot reaching out on its own (async delivery, webhook routines)
+ * - system: gateway notices (busy acks, errors, restarts)
+ */
+export const MESSAGE_SOURCES = ["chat", "cron", "proactive", "system"] as const;
+export type MessageSource = (typeof MESSAGE_SOURCES)[number];
+
+/** Either may be unknown: live deliveries carry the job id, mirrored history rows only the name. */
+export interface CronJobRef {
+  id: string | null;
+  name: string | null;
+}
+
+/** The most one `message.send` may carry, decoded, and the largest file a bot sends. */
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+/** A file on a message. `attachment.get` fetches its bytes. */
+export interface Attachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  /** Decoded size in bytes. */
+  size: number;
+}
+
+/** A file sent with `message.send`. */
+export interface AttachmentUpload {
+  name: string;
+  mimeType: string;
+  /** Base64. */
+  data: string;
+}
+
+export interface Message {
+  id: string;
+  botId: string;
+  conversationId: string;
+  role: Role;
+  /** Markdown. May be empty when the message carries attachments. */
+  text: string;
+  attachments: Attachment[];
+  createdAt: Timestamp;
+  source: MessageSource;
+  /** Set on user messages sent through `message.send`, echoing the client's id. */
+  clientMessageId?: string;
+  /** Set when `source` is "cron". */
+  job?: CronJobRef;
+}
+
+/** A conversation's model. Hermes reports "openrouter" when no provider is configured. */
+export interface ModelRef {
+  model: string;
+  provider: string;
+}
+
+/** One provider in a conversation's model picker, as Hermes lists it. */
+export interface ModelProvider {
+  slug: string;
+  name: string;
+  /** May be a page of the catalog; `totalModels` is the whole count. */
+  models: string[];
+  totalModels: number;
+  isCurrent: boolean;
+}
+
+/** What a notification rule can match. Approvals, questions and system notices never notify. */
+export const NOTIFY_KINDS = ["cron", "proactive", "chat"] as const;
+export type NotifyKind = (typeof NOTIFY_KINDS)[number];
+
+/** How devices present a message. */
+export interface Notify {
+  /** A sound name each device resolves to audio, or null for none. */
+  sound: string | null;
+  /** Show an OS notification. */
+  desktop: boolean;
+  /** Count toward the app badge. */
+  badge: boolean;
+}
+
+/**
+ * One notification rule. An omitted `bot` or `kind` matches any. `job` matches
+ * a scheduled job's name or id, and needs `kind: "cron"`.
+ */
+export interface NotifyRule extends Notify {
+  bot?: string;
+  kind?: NotifyKind;
+  job?: string;
+}
+
+export const APPROVAL_CHOICES = ["once", "session", "always", "deny"] as const;
+export type ApprovalChoice = (typeof APPROVAL_CHOICES)[number];
+
+export const APPROVAL_STYLES = ["primary", "danger", ""] as const;
+export type ApprovalStyle = (typeof APPROVAL_STYLES)[number];
+
+export interface ApprovalOption {
+  choice: ApprovalChoice;
+  label: string;
+  style: ApprovalStyle;
+}
+
+/** A Hermes exec approval (`ExecApprovalPrompt`). `id` is its `request_id`. */
+export interface ApprovalCard {
+  id: string;
+  botId: string;
+  conversationId: string;
+  /** The full command awaiting approval. */
+  command: string;
+  /** Why Hermes flagged it. */
+  description: string;
+  /** Hermes's own rendering of the prompt (markdown). */
+  text: string;
+  /** Allowed answers, in display order. Hermes may offer only "deny". */
+  options: ApprovalOption[];
+  smartDenied: boolean;
+  createdAt: Timestamp;
+  expiresAt: Timestamp | null;
+}
+
+/** A Hermes `clarify` question. `id` is its `clarify_id`. */
+export interface QuestionCard {
+  id: string;
+  botId: string;
+  conversationId: string;
+  text: string;
+  /** Empty for an open-ended question. */
+  choices: string[];
+  multiSelect: boolean;
+  /** Whether a free-text answer is accepted ("Other"). Always true for open-ended questions. */
+  allowText: boolean;
+  createdAt: Timestamp;
+  expiresAt: Timestamp | null;
+}
+
+/**
+ * - choices: indices into `QuestionCard.choices`; exactly one unless `multiSelect`
+ * - text: a free-text answer ("Other", or an open-ended question)
+ * - skip: decline this question (Hermes stops asking the rest)
+ */
+export type QuestionAnswer =
+  | { kind: "choices"; indices: number[] }
+  | { kind: "text"; text: string }
+  | { kind: "skip" };
+
+/**
+ * How an approval settled. A choice when it is known; "resolved" when it was
+ * answered some other way (a typed `/approve`) and the choice is not known;
+ * "expired" on timeout; "cancelled" when the turn was interrupted or the
+ * session closed (Hermes treats both as deny).
+ */
+export const APPROVAL_OUTCOMES = [...APPROVAL_CHOICES, "resolved", "expired", "cancelled"] as const;
+export type ApprovalOutcome = (typeof APPROVAL_OUTCOMES)[number];
+export const QUESTION_OUTCOMES = ["answered", "skipped", "expired", "cancelled"] as const;
+export type QuestionOutcome = (typeof QUESTION_OUTCOMES)[number];
+
+// ── Requests (client → server) and their results ───────────────────────────
+
+/** Every operation: its params and its successful result. */
+export interface Ops {
+  ping: { params: Record<string, never>; result: Record<string, never> };
+  "bots.list": { params: Record<string, never>; result: { bots: Bot[] } };
+  "conversations.list": {
+    params: { botId: string; cursor?: string; limit?: number };
+    result: { conversations: Conversation[]; nextCursor: string | null };
+  };
+  "conversations.create": {
+    params: { botId: string; title?: string };
+    result: { conversation: Conversation };
+  };
+  "history.get": {
+    params: { botId: string; conversationId: string; before?: string; limit?: number };
+    /** Oldest first. `nextCursor` pages further back; null at the start. */
+    result: { messages: Message[]; nextCursor: string | null };
+  };
+  "cards.list": {
+    params: { botId?: string };
+    result: { approvals: ApprovalCard[]; questions: QuestionCard[] };
+  };
+  /** `text` may be empty when `attachments` isn't. */
+  "message.send": {
+    params: {
+      botId: string;
+      conversationId: string;
+      clientMessageId: string;
+      text: string;
+      attachments?: AttachmentUpload[];
+    };
+    result: { message: Message };
+  };
+  /** `data` is the file, base64. */
+  "attachment.get": { params: { attachmentId: string }; result: { attachment: Attachment; data: string } };
+  "model.get": {
+    params: { botId: string; conversationId: string };
+    result: { current: ModelRef; providers: ModelProvider[] };
+  };
+  /**
+   * Switch this conversation's model only, through Hermes's `/model --session`.
+   * Hermes's reply follows as a system message, then a `model` event.
+   */
+  "model.set": {
+    params: { botId: string; conversationId: string; model: string; provider: string };
+    result: Record<string, never>;
+  };
+  "turn.cancel": {
+    params: { botId: string; conversationId: string };
+    result: { cancelled: boolean };
+  };
+  "approval.respond": {
+    params: { botId: string; conversationId: string; approvalId: string; choice: ApprovalChoice };
+    /** `applied` is false when the card was already settled; `outcome` is how it settled. */
+    result: { applied: boolean; outcome: ApprovalOutcome };
+  };
+  "question.respond": {
+    params: { botId: string; conversationId: string; questionId: string; answer: QuestionAnswer };
+    result: { applied: boolean; outcome: QuestionOutcome };
+  };
+  "read.mark": {
+    params: { botId: string; conversationId: string; messageId: string };
+    result: { unreadCount: number; botUnreadCount: number };
+  };
+  "notify.rules.get": { params: Record<string, never>; result: { rules: NotifyRule[] } };
+  /** Replaces the whole list. First match wins; no match is silent. */
+  "notify.rules.set": { params: { rules: NotifyRule[] }; result: { rules: NotifyRule[] } };
+  /**
+   * The workstation's presence, from its presence service: GNOME's idle time and
+   * screen lock. A report ends when its connection closes. Feature `presence`.
+   */
+  "presence.report": { params: { idleMs: number; locked: boolean }; result: Record<string, never> };
+  /** The gateway's VAPID public key (base64url), the `applicationServerKey` to subscribe with. Feature `push`. */
+  "push.key": { params: Record<string, never>; result: { publicKey: string } };
+  /** This device's Web Push subscription, replacing its last one. Feature `push`. */
+  "push.register": { params: { subscription: PushSubscriptionData }; result: Record<string, never> };
+}
+
+/** A browser's `PushSubscription.toJSON()`. */
+export interface PushSubscriptionData {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+}
+
+/** A push's payload, decrypted by the app's service worker. Tapping it opens the conversation. */
+export interface PushPayload {
+  title: string;
+  body: string;
+  /** The rule asked for a sound. */
+  sound: boolean;
+  /** Every bot's unread count, when the rule counts toward the badge. */
+  badge: number | null;
+  botId: string;
+  conversationId: string;
+  messageId: string;
+}
+
+export type Op = keyof Ops;
+
+const opNames: Record<Op, true> = {
+  ping: true,
+  "bots.list": true,
+  "conversations.list": true,
+  "conversations.create": true,
+  "history.get": true,
+  "cards.list": true,
+  "message.send": true,
+  "attachment.get": true,
+  "model.get": true,
+  "model.set": true,
+  "turn.cancel": true,
+  "approval.respond": true,
+  "question.respond": true,
+  "read.mark": true,
+  "notify.rules.get": true,
+  "notify.rules.set": true,
+  "presence.report": true,
+  "push.key": true,
+  "push.register": true,
+};
+export const OPS = Object.keys(opNames) as Op[];
+export type Params<O extends Op> = Ops[O]["params"];
+export type Result<O extends Op> = Ops[O]["result"];
+
+export type RequestFrame = {
+  [O in Op]: { type: "request"; id: string; op: O; params: Params<O> };
+}[Op];
+
+export const ERROR_CODES = [
+  "bad_request",
+  "unknown_op",
+  "not_found",
+  "forbidden",
+  "conflict",
+  "unavailable",
+  "internal",
+] as const;
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+export interface ProtocolErrorBody {
+  code: ErrorCode;
+  message: string;
+}
+
+export type ResponseFrame =
+  | { [O in Op]: { type: "response"; id: string; op: O; ok: true; result: Result<O> } }[Op]
+  | { type: "response"; id: string; op: string; ok: false; error: ProtocolErrorBody };
+
+// ── Events (server → client) ───────────────────────────────────────────────
+
+export interface Events {
+  /**
+   * A message's complete current state: new, finished streaming, or edited
+   * later. Upsert by `message.id`; it replaces any draft with that id.
+   * `notify` is set when a bot message first arrives whole and a rule
+   * matches; otherwise null (silent).
+   */
+  message: { message: Message; notify: Notify | null };
+  /**
+   * Streaming progress on a message not yet final. Apply with `applyDelta`
+   * (`text.slice(0, offset) + append`). The first delta for an unknown
+   * `messageId` starts a draft. A `message` event with the same id ends it.
+   */
+  "message.delta": {
+    botId: string;
+    conversationId: string;
+    messageId: string;
+    offset: number;
+    append: string;
+  };
+  "message.deleted": { botId: string; conversationId: string; messageId: string };
+  /** Conversation created or changed (title, updatedAt, lastMessage). Upsert by id. */
+  conversation: { conversation: Conversation };
+  /** The bot started or finished work in a conversation. `status` is Hermes's live status line. */
+  activity: {
+    botId: string;
+    conversationId: string;
+    state: ActivityState;
+    status: string | null;
+  };
+  "approval.requested": { approval: ApprovalCard };
+  "approval.resolved": {
+    botId: string;
+    conversationId: string;
+    approvalId: string;
+    outcome: ApprovalOutcome;
+  };
+  "question.requested": { question: QuestionCard };
+  "question.resolved": {
+    botId: string;
+    conversationId: string;
+    questionId: string;
+    outcome: QuestionOutcome;
+  };
+  /** Read state changed (new message from the bot, or a device marked read). */
+  unread: {
+    botId: string;
+    conversationId: string;
+    unreadCount: number;
+    botUnreadCount: number;
+    lastReadMessageId: string | null;
+  };
+  /** A device replaced the notification rules. */
+  "notify.rules": { rules: NotifyRule[] };
+  /** After a `model.set`: the conversation's model now, whether or not the switch took. */
+  model: { botId: string; conversationId: string; current: ModelRef };
+}
+
+export type EventName = keyof Events;
+
+// Written as a record so adding an event to `Events` without listing it here fails to compile.
+const eventNames: Record<EventName, true> = {
+  message: true,
+  "message.delta": true,
+  "message.deleted": true,
+  conversation: true,
+  activity: true,
+  "approval.requested": true,
+  "approval.resolved": true,
+  "question.requested": true,
+  "question.resolved": true,
+  unread: true,
+  "notify.rules": true,
+  model: true,
+};
+export const EVENT_NAMES = Object.keys(eventNames) as EventName[];
+export type EventData<E extends EventName> = Events[E];
+
+export type EventFrame = {
+  [E in EventName]: { type: "event"; seq: number; event: E; data: EventData<E> };
+}[EventName];
+
+// ── Handshake ──────────────────────────────────────────────────────────────
+
+/** Where a client left off: the server's stream id and the last event seq it processed. */
+export interface ResumePoint {
+  stream: string;
+  seq: number;
+}
+
+export interface HelloFrame {
+  type: "hello";
+  /** Major versions the client speaks. */
+  protocols: number[];
+  /**
+   * The device's token, from `garage-gateway pair <name>`. Never put it in the URL.
+   * Omitted only by the workstation's presence service: such a connection may
+   * `ping` and `presence.report`, gets no events, and any other op is `forbidden`.
+   */
+  token?: string;
+  client: { name: string; version: string };
+  /**
+   * Optional capabilities the client understands. The server sends anything a
+   * v1 client could not handle (new enum values, events that need action) only
+   * to clients that announced the matching feature.
+   */
+  features?: string[];
+  resume?: ResumePoint;
+}
+
+export interface WelcomeFrame {
+  type: "welcome";
+  protocol: number;
+  server: { name: string; version: string };
+  /** Device name bound to the token. */
+  device: { id: string; name: string };
+  /** Current event stream id and its latest seq. */
+  stream: string;
+  seq: number;
+  /** True: events after `resume.seq` follow. False: the client must refetch state. */
+  resumed: boolean;
+  /** Optional capabilities beyond the base protocol. */
+  features: string[];
+}
+
+export const BYE_CODES = ["unauthorized", "unsupported_protocol", "bad_hello", "handshake_timeout", "shutdown"] as const;
+export type ByeCode = (typeof BYE_CODES)[number];
+
+/** Sent right before the server closes the socket. */
+export interface ByeFrame {
+  type: "bye";
+  code: ByeCode;
+  message: string;
+  /** False: reconnecting with the same token and protocols will fail again. */
+  retry: boolean;
+}
+
+export type ClientFrame = HelloFrame | RequestFrame;
+export type ServerFrame = WelcomeFrame | ByeFrame | ResponseFrame | EventFrame;
+
+/** WebSocket close codes the server uses (with a matching `bye` frame). */
+export const CloseCode = {
+  normal: 1000,
+  unauthorized: 4001,
+  unsupportedProtocol: 4002,
+  badHello: 4003,
+  handshakeTimeout: 4004,
+  shutdown: 4005,
+} as const;

@@ -1385,8 +1385,8 @@ importers:
         specifier: ^5.3.0
         version: 5.3.0
       '@garage/protocol':
-        specifier: github:arobison203/garage#93d5a19e585343613a93ef40a461c315b9400f94&path:protocol
-        version: https://codeload.github.com/arobison203/garage/tar.gz/93d5a19e585343613a93ef40a461c315b9400f94#path:protocol
+        specifier: workspace:*
+        version: link:../../packages/garage-protocol
       '@legendapp/list':
         specifier: 3.9.0
         version: 3.9.0(patch_hash=3dc242f478d91f79c29691d2ef19f55dc74b0744fa2a56080a9af166ef0f886c)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
@@ -1957,6 +1957,8 @@ importers:
       vite-plus:
         specifier: 1.9.0
         version: 1.9.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
+
+  packages/garage-protocol: {}
 
   packages/issue-tracker-jira:
     dependencies:
@@ -5023,10 +5025,6 @@ packages:
 
   '@formatjs/intl-relativetimeformat@11.4.13':
     resolution: {integrity: sha512-fNs6cpz9zIUEgTlE3kPSEyRfslxeMG19dT7sLz2C6U7Jxkx8xK/IH1ImZzCeqd6JlqE81O7uNW4oZTb1pz8lUw==}
-
-  '@garage/protocol@https://codeload.github.com/arobison203/garage/tar.gz/93d5a19e585343613a93ef40a461c315b9400f94#path:protocol':
-    resolution: {gitHosted: true, integrity: sha512-XFSrX306//cuSzJHGIPpvuV+mZQ2HuzodCIjiz4rbPvt80AoMKO/tBXZ4zF2vBNxQvHmB93/318VmuvMywMopg==, path: protocol, tarball: https://codeload.github.com/arobison203/garage/tar.gz/93d5a19e585343613a93ef40a461c315b9400f94}
-    version: 0.1.0
 
   '@generaltranslation/api@0.7.0-samsara.4':
     resolution: {integrity: sha512-3ALtENePfRzvcAVn2dHGCERebiHpdArRR4li9M15eRHILO/JuPkH7i4gjkgtFRXqmDt9pg6R9N8nqtpU33772w==}
@@ -17438,8 +17436,6 @@ snapshots:
       '@formatjs/ecma402-abstract': 2.3.6
       '@formatjs/intl-localematcher': 0.6.2
       tslib: 2.8.1
-
-  '@garage/protocol@https://codeload.github.com/arobison203/garage/tar.gz/93d5a19e585343613a93ef40a461c315b9400f94#path:protocol': {}
 
   '@generaltranslation/api@0.7.0-samsara.4': {}
 
