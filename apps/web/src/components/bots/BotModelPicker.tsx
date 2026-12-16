@@ -10,6 +10,7 @@ import { useGT } from "gt-react";
 import type { ProviderInstanceEntry } from "~/providerInstances";
 import type { ShownModel } from "~/bots/botsModel";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "../settings/settingsLayout";
 import type { ModelEsque } from "../chat/providerIconUtils";
 
 const CHECKED_AT = new Date(0).toISOString();
@@ -96,6 +97,7 @@ export function BotModelPicker({
       instanceEntries={entries}
       modelOptionsByInstance={options}
       isComposerOwned={!inSettings}
+      {...(inSettings ? { triggerClassName: SETTINGS_PICKER_TRIGGER_CLASSNAME } : {})}
       disabled={disabledReason !== null}
       {...(disabledReason ? { triggerDetail: disabledReason } : {})}
       {...(inSettings?.placeholder ? { triggerLabel: inSettings.placeholder } : {})}
