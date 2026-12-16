@@ -27,6 +27,14 @@ export interface BotSwitch {
   enabled: boolean;
 }
 
+/** A skill in the package that a bot doesn't have yet; switching it on in `bot.configure` installs it. */
+export interface SkillOffer {
+  name: string;
+  /** Its category, e.g. `productivity`; may be empty. */
+  category: string;
+  description: string;
+}
+
 /** A bot's settings, as `bot.describe` reads them from its Hermes profile. */
 export interface BotDetail {
   id: string;
@@ -41,6 +49,8 @@ export interface BotDetail {
   model: ModelRef | null;
   /** Installed skills. */
   skills: BotSwitch[];
+  /** The package's optional skills this bot doesn't have. Absent from a gateway older than it. */
+  availableSkills?: SkillOffer[];
   /** Toolsets in garage chats (Hermes's `platform_toolsets.garage`). */
   toolsets: BotSwitch[];
   /** Hindsight: `memory.provider` in `config.yaml`, and `bank_id` in `hindsight/config.json`. */
@@ -246,8 +256,10 @@ export interface Ops {
   "bot.describe": { params: { botId: string }; result: { bot: BotDetail } };
   /**
    * Change any of a bot's settings; omitted ones stay. `skills` and `toolsets`
-   * switch the named ones only. A model Hermes refuses is a `bad_request`
-   * carrying Hermes's reason, and then nothing changes.
+   * switch the named ones only. A skill from `availableSkills` switched on is
+   * installed; switching a skill off disables it, never uninstalls it. A model
+   * Hermes refuses is a `bad_request` carrying Hermes's reason, and then
+   * nothing changes.
    */
   "bot.configure": {
     params: {

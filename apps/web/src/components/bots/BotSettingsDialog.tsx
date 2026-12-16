@@ -1,4 +1,4 @@
-import type { BotDetail, BotSwitch, ModelRef, Params } from "@garage/protocol";
+import type { BotDetail, BotSwitch, ModelRef, Params, SkillOffer } from "@garage/protocol";
 import { isProviderDriverKind } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import { ImageIcon, Trash2Icon } from "lucide-react";
@@ -261,6 +261,77 @@ function ToggleList({
   );
 }
 
+/** Every word of the query is in the skill's name, category or description. */
+const skillMatches = (skill: SkillOffer, query: string) => {
+  const text = `${skill.name} ${skill.category} ${skill.description}`.toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((word) => text.includes(word));
+};
+
+/** The package's skills the bot doesn't have; one switched on is installed on save. */
+function AvailableSkills({
+  offers,
+  changes,
+  onChange,
+}: {
+  offers: ReadonlyArray<SkillOffer>;
+  changes: Readonly<Record<string, boolean>>;
+  onChange: (changes: Readonly<Record<string, boolean>>) => void;
+}) {
+  const gt = useGT();
+  const [query, setQuery] = useState("");
+  if (offers.length === 0) return null;
+  const shown = offers.filter((skill) => skillMatches(skill, query.trim()));
+  return (
+    <section className="flex flex-col gap-1.5">
+      <h3 className="font-medium text-sm">
+        <T>Add skills</T>
+      </h3>
+      <Input
+        type="search"
+        value={query}
+        placeholder={gt`Search ${{ count: offers.length }} skills in the package`}
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      <div className="flex max-h-48 flex-col overflow-y-auto rounded-lg border">
+        {shown.length === 0 ? (
+          <p className="px-3 py-1.5 text-muted-foreground text-sm">
+            <T>No skill matches.</T>
+          </p>
+        ) : (
+          shown.map((skill) => (
+            <label
+              key={skill.name}
+              className="flex items-center justify-between gap-3 border-b px-3 py-1.5 text-sm last:border-b-0"
+            >
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate font-mono text-xs">{skill.name}</span>
+                <span className="truncate text-muted-foreground text-xs">
+                  {skill.category ? `${skill.category} · ${skill.description}` : skill.description}
+                </span>
+              </span>
+              <Switch
+                checked={changes[skill.name] ?? false}
+                onCheckedChange={(next) => {
+                  const rest = Object.fromEntries(
+                    Object.entries(changes).filter(([name]) => name !== skill.name),
+                  );
+                  onChange(next ? { ...rest, [skill.name]: true } : rest);
+                }}
+              />
+            </label>
+          ))
+        )}
+      </div>
+    </section>
+  );
+}
+
 function SettingsForm({
   store,
   detail,
@@ -415,6 +486,11 @@ function SettingsForm({
             <ToggleList
               title={<T>Skills</T>}
               items={detail.skills}
+              changes={skills}
+              onChange={setSkills}
+            />
+            <AvailableSkills
+              offers={detail.availableSkills ?? []}
               changes={skills}
               onChange={setSkills}
             />

@@ -144,19 +144,20 @@ A user message is echoed as a `message` event to every device, including the sen
 
 A bot is a Hermes profile (`~/.hermes/profiles/<id>`, or `default` for the root) whose `config.yaml` enables the garage plugin. One made by hand or by `bot.create` is listed at once, and served once Hermes picks the profile up.
 
-`BotDetail` is `{id, name, description, soul, avatar, model, skills, toolsets, memory}`:
+`BotDetail` is `{id, name, description, soul, avatar, model, skills, availableSkills, toolsets, memory}`:
 
 - `name`: `display_name` in the profile's `profile.yaml`, else the id title-cased. At most 64 characters.
 - `soul`: `SOUL.md`. `description`: the profile's description.
 - `avatar`: a data URL, or null. PNG, JPEG or WebP of at most 2 MB (`MAX_AVATAR_BYTES`); anything else is a `bad_request`.
 - `model`: `{provider, model}`, the bot's default model, or null. A conversation's `model.set` doesn't change it.
 - `skills`: `[{name, enabled}]`, every installed skill.
+- `availableSkills`: `[{name, category, description}]`, the skills in the package's optional set (Hermes's `optional-skills/`) the bot doesn't have. A catalog stub that would fetch its skill from another repo isn't offered.
 - `toolsets`: `[{name, enabled}]`, the toolsets of garage chats (Hermes's `platform_toolsets.garage`, not the CLI's).
 - `memory`: `{enabled, bank}`. `enabled` is `memory.provider: hindsight` in `config.yaml`; `bank` is `bank_id` in `hindsight/config.json`, or null.
 
 **`bot.create`** takes an `id` matching `^[a-z][a-z0-9-]{0,31}$` (`BOT_ID_PATTERN`); Hermes refuses a few more (`hermes`, `test`, `tmp`, `root`, `sudo`) as a `bad_request`. An existing profile is a `conflict`. The gateway makes the profile with Hermes's `profiles.create`, copies in the plugins Nix provides, writes `config.yaml` from Nix's defaults with garage enabled and `model` if given, `hindsight/config.json` with the bank named after the bot, `SOUL.md`, the display name and the avatar, and the shared `.env` last. The model isn't checked at create, because Hermes checks a model against the profile's keys. A create that fails partway moves what it made to the trash. Without the defaults from Nix, `bot.create` is `unavailable`.
 
-**`bot.configure`** changes only what it's given. `skills` and `toolsets` switch the named ones and leave the rest; an unknown name is a `bad_request`. `memory.enabled` sets or clears `memory.provider`, and `memory.bank` sets the bank. Hermes checks a `model`; one it refuses is a `bad_request` whose message is Hermes's reason, and then nothing changes. Every param is checked before anything is written.
+**`bot.configure`** changes only what it's given. `skills` and `toolsets` switch the named ones and leave the rest; an unknown name is a `bad_request`. A skill from `availableSkills` switched on is installed with Hermes's own installer, from the package; switched off, a skill is disabled (`skills.disabled`), never uninstalled, so the bot keeps any edits it made to it. `memory.enabled` sets or clears `memory.provider`, and `memory.bank` sets the bank. Hermes checks a `model`; one it refuses is a `bad_request` whose message is Hermes's reason, and then nothing changes. Every param is checked before anything is written.
 
 **`bot.delete`** moves the profile to `~/.hermes/trash/<id>-<UTC time>`; moving it back restores it. The gateway keeps the bot's conversations. `default` and a profile that isn't a garage bot are `forbidden`.
 
