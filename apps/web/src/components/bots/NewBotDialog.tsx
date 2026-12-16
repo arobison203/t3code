@@ -113,7 +113,7 @@ function NewBotForm({ store, onDone }: { store: BotsStore; onDone: () => void })
                 onChange={(event) => setName(event.target.value)}
               />
             </SettingsField>
-            <SettingsField id="new-bot-id" label={<T>Id</T>}>
+            <SettingsField id="new-bot-id" label={<T>ID</T>}>
               <Input
                 id="new-bot-id"
                 value={id}
