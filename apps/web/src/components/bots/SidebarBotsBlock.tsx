@@ -1,5 +1,5 @@
 import type { Bot } from "@garage/protocol";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useParams } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
   BellIcon,
@@ -8,6 +8,7 @@ import {
   CircleDashedIcon,
   EllipsisIcon,
   MessageCircleQuestionIcon,
+  SettingsIcon,
   ShieldQuestionIcon,
   SquarePenIcon,
 } from "lucide-react";
@@ -24,20 +25,12 @@ import { formatRelativeTime } from "~/timestampFormat";
 import { markdownPlainText } from "../chat/timelineMinimapItems";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
-import { useSidebarMobile } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
 import { BotAvatar } from "./BotAvatar";
+import { BotSettingsDialog } from "./BotSettingsDialog";
 import { BotsConnectionDialog } from "./BotsConnectionDialog";
 import { BotsSettingsMenu } from "./BotsSettingsMenu";
-
-export function useOpenBotConversation() {
-  const navigate = useNavigate();
-  const { isMobile, setOpenMobile } = useSidebarMobile();
-  return (botId: string, conversationId: string) => {
-    if (isMobile) setOpenMobile(false);
-    void navigate({ to: "/bots/$botId/$conversationId", params: { botId, conversationId } });
-  };
-}
+import { useOpenBotConversation } from "./useOpenBotConversation";
 
 /** One row per bot, above the coding threads. */
 export function SidebarBotsBlock() {
@@ -158,6 +151,7 @@ function BotRow({ store, bot }: { store: BotsStore; bot: Bot }) {
   const latest = useBotsSnapshot(store, (s) => s.conversations[bot.id]?.[0]);
   const status = useBotsSnapshot(store, (s) => botStatus(s, bot.id));
   const rules = useBotsSnapshot(store, (s) => s.rules);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const muted = isBotMuted(rules, bot.id);
   const setMuted = (next: boolean) => {
     if (!rules) return;
@@ -278,6 +272,10 @@ function BotRow({ store, bot }: { store: BotsStore; bot: Bot }) {
                       {muted ? <BellIcon /> : <BellOffIcon />}
                       {muted ? <T>Unmute notifications</T> : <T>Mute notifications</T>}
                     </MenuItem>
+                    <MenuItem onClick={() => setSettingsOpen(true)}>
+                      <SettingsIcon />
+                      <T>Bot settings…</T>
+                    </MenuItem>
                   </MenuPopup>
                 </Menu>
               </span>
@@ -300,6 +298,8 @@ function BotRow({ store, bot }: { store: BotsStore; bot: Bot }) {
           </div>
         </div>
       </div>
+      {/* Outside the row, so clicks in the dialog don't bubble to it. */}
+      <BotSettingsDialog botId={bot.id} open={settingsOpen} onOpenChange={setSettingsOpen} />
     </li>
   );
 }

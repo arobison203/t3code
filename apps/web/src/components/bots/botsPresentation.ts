@@ -86,7 +86,7 @@ export function questionAnswerFor(
 }
 
 /** Images show once their bytes are fetched into `urls`; other files download on demand. */
-export function chatAttachmentFor(
+function chatAttachmentFor(
   attachment: Attachment,
   urls: Readonly<Record<string, string>>,
 ): ChatAttachment {

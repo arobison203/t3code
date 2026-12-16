@@ -8,7 +8,7 @@ export type RuleDraft = Notify & {
 };
 
 /** A bot's mute is a silent rule for everything from it, kept first so it wins. */
-export function isMuteRule(rule: NotifyRule, botId: string): boolean {
+function isMuteRule(rule: NotifyRule, botId: string): boolean {
   return (
     rule.bot === botId &&
     rule.kind === undefined &&

@@ -1,0 +1,94 @@
+import type { Bot, Conversation, EventFrame } from "@garage/protocol";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  applyEvent,
+  conversationKey,
+  conversationsLoad,
+  EMPTY_BOTS_SNAPSHOT,
+  EMPTY_VIEW,
+  historyLoad,
+  isBotId,
+  type BotsSnapshot,
+} from "./botsModel";
+
+const bot = (id: string, unreadCount = 0): Bot => ({ id, name: id, unreadCount, avatar: null });
+
+const conversation = (botId: string, id: string): Conversation => ({
+  id,
+  botId,
+  title: id,
+  createdAt: "2026-12-15T00:00:00.000Z",
+  updatedAt: "2026-12-15T00:00:00.000Z",
+  lastMessage: null,
+  unreadCount: 0,
+  lastReadMessageId: null,
+  activity: "idle",
+});
+
+const event = (frame: Omit<EventFrame, "type" | "seq">) =>
+  ({ type: "event", seq: 1, ...frame }) as EventFrame;
+
+describe("bot events", () => {
+  it("upserts a created or renamed bot, keeping the list's order", () => {
+    const snapshot: BotsSnapshot = { ...EMPTY_BOTS_SNAPSHOT, bots: [bot("hal", 2), bot("ada")] };
+    const renamed = applyEvent(
+      snapshot,
+      event({ event: "bot", data: { bot: { ...bot("hal", 2), name: "HAL 9000" } } }),
+    );
+    expect(renamed.bots?.map((b) => b.name)).toEqual(["HAL 9000", "ada"]);
+    const created = applyEvent(renamed, event({ event: "bot", data: { bot: bot("eve") } }));
+    expect(created.bots?.map((b) => b.id)).toEqual(["hal", "ada", "eve"]);
+    // Before bots.list answers there is no list; its answer will carry the bot.
+    expect(
+      applyEvent(EMPTY_BOTS_SNAPSHOT, event({ event: "bot", data: { bot: bot("eve") } })).bots,
+    ).toBeNull();
+  });
+
+  it("drops a deleted bot with everything kept for its conversations, and only that bot", () => {
+    // "al" is a prefix of "alice": keys must match on the whole id.
+    const gone = { botId: "al", conversationId: "c1" };
+    const kept = { botId: "alice", conversationId: "c1" };
+    const card = { outcome: null } as never;
+    const snapshot: BotsSnapshot = {
+      ...EMPTY_BOTS_SNAPSHOT,
+      bots: [bot("al"), bot("alice")],
+      conversations: { al: [conversation("al", "c1")], alice: [conversation("alice", "c1")] },
+      views: { [conversationKey(gone)]: EMPTY_VIEW, [conversationKey(kept)]: EMPTY_VIEW },
+      approvals: { [conversationKey(gone)]: [card], [conversationKey(kept)]: [card] },
+      questions: { [conversationKey(gone)]: [card] },
+      activity: { [conversationKey(gone)]: { state: "working", status: null, since: null } },
+      models: {
+        [conversationKey(gone)]: { current: { provider: "p", model: "m" }, providers: null },
+      },
+      loadErrors: {
+        [conversationsLoad("al")]: "x",
+        [historyLoad(gone)]: "x",
+        [historyLoad(kept)]: "x",
+        bots: "x",
+      },
+    };
+    const next = applyEvent(snapshot, event({ event: "bot.deleted", data: { botId: "al" } }));
+    expect(next.bots?.map((b) => b.id)).toEqual(["alice"]);
+    expect(Object.keys(next.conversations)).toEqual(["alice"]);
+    expect(Object.keys(next.views)).toEqual([conversationKey(kept)]);
+    expect(Object.keys(next.approvals)).toEqual([conversationKey(kept)]);
+    expect(next.questions).toEqual({});
+    expect(next.activity).toEqual({});
+    expect(next.models).toEqual({});
+    expect(Object.keys(next.loadErrors)).toEqual([historyLoad(kept), "bots"]);
+  });
+});
+
+describe("isBotId", () => {
+  it.each([
+    ["hal-9000", true],
+    ["a".repeat(32), true],
+    ["a".repeat(33), false],
+    ["9hal", false],
+    ["Hal", false],
+    ["hal_9000", false],
+  ])("%j is %s", (id, valid) => {
+    expect(isBotId(id)).toBe(valid);
+  });
+});

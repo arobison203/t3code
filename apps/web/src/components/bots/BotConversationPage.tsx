@@ -1,7 +1,9 @@
 import type { Conversation } from "@garage/protocol";
+import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import * as Schema from "effect/Schema";
 import { BotIcon, ChevronDownIcon, SquarePenIcon } from "lucide-react";
+import { useEffect } from "react";
 
 import { conversationKey } from "~/bots/botsModel";
 import { useBotsConnectionSettings } from "~/bots/botsSettings";
@@ -35,7 +37,7 @@ import { BotAvatar } from "./BotAvatar";
 import { BotConversationView } from "./BotConversationView";
 import { BotDetailsPanel } from "./BotDetailsPanel";
 import { BotsSettingsMenu } from "./BotsSettingsMenu";
-import { useOpenBotConversation } from "./SidebarBotsBlock";
+import { useOpenBotConversation } from "./useOpenBotConversation";
 
 const NO_CONVERSATIONS: ReadonlyArray<Conversation> = [];
 const DETAILS_OPEN_KEY = "garage:bots-details-open:v1";
@@ -52,6 +54,16 @@ export function BotConversationPage({
   const [settings] = useBotsConnectionSettings();
   const store = useBotsStore();
   const open = useOpenBotConversation();
+  const navigate = useNavigate();
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaves the page when its bot is deleted, here or on another device
+  useEffect(
+    () =>
+      store?.onBotDeleted((deleted) => {
+        if (deleted === botId) void navigate({ to: "/", replace: true });
+      }),
+    [store, botId, navigate],
+  );
   const [detailsOpen, setDetailsOpen] = useLocalStorage(DETAILS_OPEN_KEY, false, Schema.Boolean);
   const isNew = conversationId === "new";
   const key = conversationKey({ botId, conversationId });
