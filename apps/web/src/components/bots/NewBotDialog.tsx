@@ -132,7 +132,7 @@ function NewBotForm({ store, onDone }: { store: BotsStore; onDone: () => void })
                 </p>
               ) : idTaken ? (
                 <p className="text-destructive-foreground text-xs">
-                  <T>A bot with this id exists.</T>
+                  <T>A bot with this ID exists.</T>
                 </p>
               ) : (
                 <p className="text-muted-foreground text-xs">
