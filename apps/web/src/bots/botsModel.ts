@@ -1,9 +1,11 @@
 import {
   applyDelta,
+  BOT_ID_PATTERN,
   type ActivityState,
   type ApprovalCard,
   type ApprovalOutcome,
   type Bot,
+  type BotDetail,
   type Conversation,
   type EventFrame,
   type Message,
@@ -95,6 +97,44 @@ export function setLoadError(snapshot: BotsSnapshot, key: string, error: string 
   if ((snapshot.loadErrors[key] ?? null) === error) return snapshot;
   const { [key]: _cleared, ...rest } = snapshot.loadErrors;
   return { ...snapshot, loadErrors: error === null ? rest : { ...rest, [key]: error } };
+}
+
+export function isBotId(id: string): boolean {
+  return BOT_ID_PATTERN.test(id);
+}
+
+/** A `bot` event or a `bot.*` result. Before `bots.list` answers there is no list to add to. */
+export function upsertBot(snapshot: BotsSnapshot, bot: Bot): BotsSnapshot {
+  return snapshot.bots ? { ...snapshot, bots: upsertById(snapshot.bots, bot) } : snapshot;
+}
+
+/** The list entry for a `bot.*` result, keeping the unread count the list has. */
+export function botFromDetail(snapshot: BotsSnapshot, detail: BotDetail): Bot {
+  const unreadCount = snapshot.bots?.find((bot) => bot.id === detail.id)?.unreadCount ?? 0;
+  return { id: detail.id, name: detail.name, avatar: detail.avatar, unreadCount };
+}
+
+/** Drops a deleted bot and everything kept for its conversations. */
+export function withoutBot(snapshot: BotsSnapshot, botId: string): BotsSnapshot {
+  const prefix = conversationKey({ botId, conversationId: "" });
+  const drop = <T>(byKey: Readonly<Record<string, T>>) =>
+    Object.fromEntries(Object.entries(byKey).filter(([key]) => !key.startsWith(prefix)));
+  const { [botId]: _conversations, ...conversations } = snapshot.conversations;
+  return {
+    ...snapshot,
+    bots: snapshot.bots?.filter((bot) => bot.id !== botId) ?? null,
+    conversations,
+    views: drop(snapshot.views),
+    approvals: drop(snapshot.approvals),
+    questions: drop(snapshot.questions),
+    activity: drop(snapshot.activity),
+    models: drop(snapshot.models),
+    loadErrors: Object.fromEntries(
+      Object.entries(snapshot.loadErrors).filter(
+        ([key]) => key !== conversationsLoad(botId) && !key.startsWith(`history:${prefix}`),
+      ),
+    ),
+  };
 }
 
 /** Seeds activity from conversations, for a turn that started before this window connected. */
@@ -292,6 +332,10 @@ export function applyEvent(snapshot: BotsSnapshot, frame: EventFrame): BotsSnaps
         models: { ...snapshot.models, [key]: { current: frame.data.current, providers } },
       };
     }
+    case "bot":
+      return upsertBot(snapshot, frame.data.bot);
+    case "bot.deleted":
+      return withoutBot(snapshot, frame.data.botId);
   }
 }
 

@@ -1,10 +1,13 @@
 import type { Bot } from "@garage/protocol";
 import { T, useGT, Var } from "gt-react";
-import type { ReactNode } from "react";
+import { SettingsIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
 
 import type { ShownModel } from "~/bots/botsModel";
 import { ThreadDetailsSection } from "../chat/ThreadDetailsSection";
+import { Button } from "../ui/button";
 import { BotAvatar } from "./BotAvatar";
+import { BotSettingsDialog } from "./BotSettingsDialog";
 
 function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
@@ -30,6 +33,7 @@ export function BotDetailsPanel({
   messageCount: number | null;
 }) {
   const gt = useGT();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   return (
     <aside
       aria-label={gt`Conversation details`}
@@ -38,6 +42,11 @@ export function BotDetailsPanel({
       <div className="flex flex-col items-center gap-2 px-4 pt-6 pb-4">
         <BotAvatar bot={bot} className="size-16 text-2xl" />
         <span className="max-w-full truncate font-medium text-base">{bot.name}</span>
+        <Button size="xs" variant="outline" onClick={() => setSettingsOpen(true)}>
+          <SettingsIcon />
+          <T>Bot settings</T>
+        </Button>
+        <BotSettingsDialog botId={bot.id} open={settingsOpen} onOpenChange={setSettingsOpen} />
       </div>
       <ThreadDetailsSection headingId="bot-details-model" title={gt`Model`}>
         <div>

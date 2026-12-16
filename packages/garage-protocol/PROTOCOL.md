@@ -94,6 +94,11 @@ All params and results are objects. Optional params may be omitted.
 | `notify.rules.set` | `rules` | `{rules}`. Replaces the whole list. An invalid rule is a `bad_request` |
 | `presence.report` | `idleMs, locked` | `{}`. See [Presence and push](#presence-and-push) |
 | `push.register` | `token, environment` | `{}`. See [Presence and push](#presence-and-push) |
+| `bot.create` | `id, name, soul?, avatarDataUrl?, model?` | `{bot}`, a `BotDetail`. See [Bot settings](#bot-settings) |
+| `bot.describe` | `botId` | `{bot}` |
+| `bot.configure` | `botId, name?, description?, soul?, model?, skills?, toolsets?, memory?` | `{bot}`. Changes only what is given |
+| `bot.avatar` | `botId, avatarDataUrl` | `{bot}`. Null removes the avatar |
+| `bot.delete` | `botId` | `{}`. Moves the profile to Hermes's trash |
 
 `limit` defaults to 50, with a maximum of 200. Cursors are opaque strings.
 
@@ -109,8 +114,8 @@ Error `code`s:
 | `unknown_op` | The server doesn't know the op |
 | `not_found` | Unknown bot, conversation, card or message |
 | `forbidden` | This device may not do that, for example answer an approval when `approvals.approvers` is narrowed |
-| `conflict` | A `clientMessageId` was reused for a different message |
-| `unavailable` | The bot's profile isn't running |
+| `conflict` | A `clientMessageId` was reused for a different message, or `bot.create` named a bot that exists |
+| `unavailable` | The bot's profile isn't running, or `bot.create` couldn't set it up |
 | `internal` | |
 
 The client adds its own codes: `timeout`, `connection_lost` and `closed`.
@@ -129,6 +134,8 @@ The client adds its own codes: `timeout`, `connection_lost` and `closed`.
 | `unread` | `{botId, conversationId, unreadCount, botUnreadCount, lastReadMessageId}` |
 | `notify.rules` | `{rules}`. The rules a device just set |
 | `model` | `{botId, conversationId, current}`. A conversation's model after a `model.set` settled, whether or not it changed |
+| `bot` | `{bot}`. A bot was created, or its name or avatar changed. Upsert into the `bots.list` result by id |
+| `bot.deleted` | `{botId}`. Drop the bot and its conversations |
 
 A user message is echoed as a `message` event to every device, including the sender. The sender matches it to its own message by `clientMessageId`.
 
@@ -156,6 +163,20 @@ A bot sends a file as its own message: the file is its one attachment, and `text
 `model.get` returns `current: {model, provider}`, the model the conversation's next turn runs, and `providers: [{slug, name, models, totalModels, isCurrent}]`, Hermes's model picker for that conversation.
 
 `model.set` sends Hermes `/model <model> --provider <provider> --session`, so the switch applies to that conversation alone and never to the bot's config. It returns at once. Hermes's reply (the switch, or why it was refused, for example mid-turn) arrives as a `system` message, then a `model` event carries the conversation's model to every device. `model` and `provider` are single words and can't start with `-`.
+
+## Bot settings
+
+A `BotDetail` is `{id, name, description, soul, avatar, model, skills, toolsets, memory}`:
+
+- `soul`: the profile's SOUL.md.
+- `avatar`: as in `bots.list`.
+- `model`: `{provider, model}`, the bot's default, or null when its config names none. A conversation can still switch with `model.set`.
+- `skills`, `toolsets`: `[{name, enabled}]`. `bot.configure` takes `{[name]: boolean}` for the ones to switch.
+- `memory`: `{enabled, bank}`, Hindsight on or off and its bank. `bank` null means the bank named after the bot.
+
+`bot.create` takes an `id` matching `^[a-z][a-z0-9-]{0,31}$` (`BOT_ID_PATTERN`), which becomes the profile name, and a display `name`. Omitted `soul` and `model` come from the gateway's defaults for new bots. An id that exists is a `conflict`. `bot.delete` on the default profile, or on a profile garage didn't create, is `forbidden`.
+
+Every change reaches every device as a `bot` or `bot.deleted` event.
 
 ## Cards
 

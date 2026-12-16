@@ -67,17 +67,24 @@ function pickerEntries(model: ShownModel) {
   return { entries, options };
 }
 
-/** T3 Code's model picker for one conversation; Hermes switches it with `/model --session`. */
+/**
+ * T3 Code's model picker for one conversation; Hermes switches it with `/model --session`. With
+ * `inSettings`, it picks a bot's default model instead, and `placeholder` stands in for a model
+ * not chosen yet.
+ */
 export function BotModelPicker({
   model,
   disabledReason,
+  inSettings,
   onChange,
 }: {
   model: ShownModel | undefined;
   disabledReason: string | null;
+  inSettings?: { readonly ariaLabel: string; readonly placeholder: string | null };
   onChange: (next: ModelRef) => void;
 }) {
   const gt = useGT();
+  const conversationLabel = gt`Model for this conversation`;
   if (!model || !isProviderDriverKind(model.current.provider)) return null;
   const { entries, options } = pickerEntries(model);
   return (
@@ -88,10 +95,11 @@ export function BotModelPicker({
       lockedProvider={null}
       instanceEntries={entries}
       modelOptionsByInstance={options}
-      isComposerOwned
+      isComposerOwned={!inSettings}
       disabled={disabledReason !== null}
       {...(disabledReason ? { triggerDetail: disabledReason } : {})}
-      triggerAriaLabel={gt`Model for this conversation`}
+      {...(inSettings?.placeholder ? { triggerLabel: inSettings.placeholder } : {})}
+      triggerAriaLabel={inSettings?.ariaLabel ?? conversationLabel}
       onInstanceModelChange={(instanceId, next) => onChange({ provider: instanceId, model: next })}
     />
   );

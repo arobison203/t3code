@@ -1,17 +1,21 @@
 import { T, useGT } from "gt-react";
-import { BellIcon, PlugIcon, SettingsIcon } from "lucide-react";
+import { BellIcon, PlugIcon, PlusIcon, SettingsIcon } from "lucide-react";
 import { useState } from "react";
 
+import { useBotsSnapshot, useBotsStore } from "~/bots/botsStore";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { BotsConnectionDialog } from "./BotsConnectionDialog";
 import { BotsNotificationsDialog } from "./BotsNotificationsDialog";
+import { NewBotDialog } from "./NewBotDialog";
 
-/** The Bots gear: notification rules and the gateway connection. */
+/** The Bots gear: a new bot, notification rules and the gateway connection. */
 export function BotsSettingsMenu({ variant }: { variant: "ghost" | "ghost-muted" }) {
   const gt = useGT();
-  const [open, setOpen] = useState<"notifications" | "connection" | null>(null);
+  const store = useBotsStore();
+  const connected = useBotsSnapshot(store, (s) => s.connection.status === "open");
+  const [open, setOpen] = useState<"new" | "notifications" | "connection" | null>(null);
   const onOpenChange = (next: boolean) => {
     if (!next) setOpen(null);
   };
@@ -30,6 +34,11 @@ export function BotsSettingsMenu({ variant }: { variant: "ghost" | "ghost-muted"
           <SettingsIcon />
         </SharedTooltipTrigger>
         <MenuPopup align="end">
+          <MenuItem disabled={!connected} onClick={() => setOpen("new")}>
+            <PlusIcon />
+            <T>New bot…</T>
+          </MenuItem>
+          <MenuSeparator />
           <MenuItem onClick={() => setOpen("notifications")}>
             <BellIcon />
             <T>Notifications…</T>
@@ -40,6 +49,7 @@ export function BotsSettingsMenu({ variant }: { variant: "ghost" | "ghost-muted"
           </MenuItem>
         </MenuPopup>
       </Menu>
+      <NewBotDialog open={open === "new"} onOpenChange={onOpenChange} />
       <BotsNotificationsDialog open={open === "notifications"} onOpenChange={onOpenChange} />
       <BotsConnectionDialog open={open === "connection"} onOpenChange={onOpenChange} />
     </>

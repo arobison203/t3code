@@ -4,6 +4,7 @@ import {
   type ApprovalChoice,
   type Attachment,
   type AttachmentUpload,
+  type BotDetail,
   type GarageClient,
   type Message,
   type ModelRef,
@@ -24,6 +25,7 @@ import {
   applyHistoryPage,
   applyPendingCards,
   applyUnread,
+  botFromDetail,
   conversationKey,
   conversationsLoad,
   dropTransientState,
@@ -34,7 +36,9 @@ import {
   setViewLoading,
   settleCard,
   updateMessages,
+  upsertBot,
   upsertMessage,
+  withoutBot,
   type BotsSnapshot,
   type ConversationRef,
   type ShownMessage,
@@ -83,6 +87,7 @@ function createBotsStore(settings: BotsConnectionSettings) {
   // Files of sends not yet stored, by clientMessageId, so a retry sends them again.
   const pendingUploads = new Map<string, ReadonlyArray<AttachmentUpload>>();
   const attachmentLoads = new Map<string, Promise<string>>();
+  const botDeletedListeners = new Set<(botId: string) => void>();
 
   const update = (change: (current: BotsSnapshot) => BotsSnapshot) => {
     const next = change(snapshot);
@@ -197,6 +202,29 @@ function createBotsStore(settings: BotsConnectionSettings) {
       return { ...s, models: { ...s.models, [key]: { current, providers } } };
     });
 
+  const keepBot = ({ bot }: { bot: BotDetail }) => {
+    update((s) => upsertBot(s, botFromDetail(s, bot)));
+    return bot;
+  };
+
+  /** From our own `bot.delete` and from the event it causes; listeners hear it once. */
+  const removeBot = (botId: string) => {
+    const shown = snapshot.bots?.some((bot) => bot.id === botId) ?? true;
+    const prefix = conversationKey({ botId, conversationId: "" });
+    for (const key of requested) {
+      if (
+        key === conversationsLoad(botId) ||
+        key.startsWith(`history:${prefix}`) ||
+        key.startsWith(`model:${prefix}`)
+      ) {
+        requested.delete(key);
+      }
+    }
+    for (const key of markedRead.keys()) if (key.startsWith(prefix)) markedRead.delete(key);
+    update((s) => withoutBot(s, botId));
+    if (shown) for (const listener of botDeletedListeners) listener(botId);
+  };
+
   const stop = () => {
     client?.close();
     client = null;
@@ -232,6 +260,10 @@ function createBotsStore(settings: BotsConnectionSettings) {
     });
     current.on("event", (frame) => {
       if (client !== current) return;
+      if (frame.event === "bot.deleted") {
+        removeBot(frame.data.botId);
+        return;
+      }
       update((s) => applyEvent(s, frame));
       if (frame.event === "message" && frame.data.notify) {
         const notification = { message: frame.data.message, notify: frame.data.notify };
@@ -408,6 +440,21 @@ function createBotsStore(settings: BotsConnectionSettings) {
         attachmentLoads.set(attachmentId, load);
       }
       return load;
+    },
+    describeBot: async (botId: string) => (await request("bot.describe", { botId })).bot,
+    createBot: async (params: Params<"bot.create">) => keepBot(await request("bot.create", params)),
+    configureBot: async (params: Params<"bot.configure">) =>
+      keepBot(await request("bot.configure", params)),
+    setBotAvatar: async (botId: string, avatarDataUrl: string | null) =>
+      keepBot(await request("bot.avatar", { botId, avatarDataUrl })),
+    deleteBot: async (botId: string) => {
+      await request("bot.delete", { botId });
+      removeBot(botId);
+    },
+    /** A bot left the list: deleted here or on another device. */
+    onBotDeleted: (listener: (botId: string) => void) => {
+      botDeletedListeners.add(listener);
+      return () => void botDeletedListeners.delete(listener);
     },
     onNotify: (listener: (notification: BotNotification) => void) => {
       notifyListeners.add(listener);

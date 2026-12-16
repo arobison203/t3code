@@ -18,6 +18,32 @@ export interface Bot {
   avatar: string | null;
 }
 
+/** A new bot's id, which becomes its Hermes profile name. */
+export const BOT_ID_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
+
+/** A skill or toolset and whether the bot has it on. */
+export interface BotToggle {
+  name: string;
+  enabled: boolean;
+}
+
+/** A bot's settings, from `bot.describe` and every `bot.*` call that changes them. */
+export interface BotDetail {
+  id: string;
+  name: string;
+  description: string;
+  /** The profile's SOUL.md, markdown. */
+  soul: string;
+  /** As `Bot.avatar`. */
+  avatar: string | null;
+  /** The bot's default model. Null when its config names none. */
+  model: ModelRef | null;
+  skills: BotToggle[];
+  toolsets: BotToggle[];
+  /** Hindsight memory. `bank` null means the bank named after the bot. */
+  memory: { enabled: boolean; bank: string | null };
+}
+
 export const ACTIVITY_STATES = ["idle", "working"] as const;
 export type ActivityState = (typeof ACTIVITY_STATES)[number];
 
@@ -272,6 +298,33 @@ export interface Ops {
   "push.key": { params: Record<string, never>; result: { publicKey: string } };
   /** This device's Web Push subscription, replacing its last one. Feature `push`. */
   "push.register": { params: { subscription: PushSubscriptionData }; result: Record<string, never> };
+  /**
+   * A new Hermes profile. `id` matches `BOT_ID_PATTERN`; `conflict` when it exists. Omitted
+   * `soul` and `model` come from the gateway's defaults for new bots.
+   */
+  "bot.create": {
+    params: { id: string; name: string; soul?: string; avatarDataUrl?: string; model?: ModelRef };
+    result: { bot: BotDetail };
+  };
+  "bot.describe": { params: { botId: string }; result: { bot: BotDetail } };
+  /** Changes only what is given. `skills` and `toolsets` switch the named ones on or off. */
+  "bot.configure": {
+    params: {
+      botId: string;
+      name?: string;
+      description?: string;
+      soul?: string;
+      model?: ModelRef;
+      skills?: Record<string, boolean>;
+      toolsets?: Record<string, boolean>;
+      memory?: { enabled: boolean; bank?: string };
+    };
+    result: { bot: BotDetail };
+  };
+  /** A data URL (PNG, JPEG or WebP), or null to remove the avatar. */
+  "bot.avatar": { params: { botId: string; avatarDataUrl: string | null }; result: { bot: BotDetail } };
+  /** Moves the profile to Hermes's trash. `forbidden` for the default profile or one garage didn't create. */
+  "bot.delete": { params: { botId: string }; result: Record<string, never> };
 }
 
 /** A browser's `PushSubscription.toJSON()`. */
@@ -315,6 +368,11 @@ const opNames: Record<Op, true> = {
   "presence.report": true,
   "push.key": true,
   "push.register": true,
+  "bot.create": true,
+  "bot.describe": true,
+  "bot.configure": true,
+  "bot.avatar": true,
+  "bot.delete": true,
 };
 export const OPS = Object.keys(opNames) as Op[];
 export type Params<O extends Op> = Ops[O]["params"];
@@ -402,6 +460,10 @@ export interface Events {
   "notify.rules": { rules: NotifyRule[] };
   /** After a `model.set`: the conversation's model now, whether or not the switch took. */
   model: { botId: string; conversationId: string; current: ModelRef };
+  /** A bot was created, or its name or avatar changed. Upsert into the bots list by id. */
+  bot: { bot: Bot };
+  /** A bot was deleted, with its conversations. */
+  "bot.deleted": { botId: string };
 }
 
 export type EventName = keyof Events;
@@ -420,6 +482,8 @@ const eventNames: Record<EventName, true> = {
   unread: true,
   "notify.rules": true,
   model: true,
+  bot: true,
+  "bot.deleted": true,
 };
 export const EVENT_NAMES = Object.keys(eventNames) as EventName[];
 export type EventData<E extends EventName> = Events[E];
