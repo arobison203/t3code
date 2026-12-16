@@ -4,7 +4,7 @@ Pre-release: v1 changes in place until a client ships.
 
 The wire contract between the gateway (`gateway/`, a Hermes channel plugin) and its clients: the Bots section in the T3 fork now, the phone app later. The types are in [`src/messages.ts`](src/messages.ts) and the client is [`src/client.ts`](src/client.ts).
 
-The package ships TypeScript source with no build step, like T3's own workspace packages. Depend on it as `"@garage/protocol": "github:arobison203/garage#<sha>&path:protocol"`. It needs a bundler that compiles TypeScript in dependencies (Vite, Metro) and `allowImportingTsExtensions` in the consumer's tsconfig. Plain Node can't import it from `node_modules`.
+The package ships TypeScript source with no build step, like T3's own workspace packages. The phone app depends on it as `"@garage/protocol": "link:../protocol"`; the T3 fork carries a copy as a workspace package. It needs a bundler that compiles TypeScript in dependencies (Vite, Metro) and `allowImportingTsExtensions` in the consumer's tsconfig. Plain Node can't import it from `node_modules`.
 
 ## Transport
 
@@ -34,7 +34,7 @@ Request `id`s are chosen by the client and unique per connection. Responses echo
 2. The server checks the token. Tokens are per device, so the token identifies the device.
 3. On success, the server sends `welcome` with the chosen `protocol`, `device`, `stream`, `seq`, `resumed` and `features`.
 
-**Tokens**, as Maus does it: on the gateway's host, `sudo garage-gateway pair <name>` prints a token for that device. Paste it into the device's token box. The gateway keeps only its hash. `garage-gateway devices` lists devices and `garage-gateway revoke <name>` unpairs one.
+**Tokens**, as Maus does it: on the gateway's host, `sudo garage-gateway pair <name>` prints a six-digit token for that device. Type it into the device's token box. The gateway keeps only its hash. `garage-gateway devices` lists devices and `garage-gateway revoke <name>` unpairs one.
 
 **No token** is allowed for the workstation's presence service only: that connection may `ping` and `presence.report`, gets no events, and any other op is `forbidden`.
 
@@ -78,6 +78,11 @@ All params and results are objects. Optional params may be omitted.
 |---|---|---|
 | `ping` | `{}` | `{}` |
 | `bots.list` | `{}` | `{bots: Bot[]}`. A bot is `{id, name, unreadCount, avatar}`. `avatar` is the Hermes profile's avatar as a data URL, or null |
+| `bot.create` | `id, name, soul?, avatarDataUrl?, model?: {provider, model}` | `{bot: BotDetail}`. See [Bots](#bots) |
+| `bot.describe` | `botId` | `{bot: BotDetail}` |
+| `bot.configure` | `botId, name?, description?, soul?, model?: {provider, model}, skills?: {[name]: boolean}, toolsets?: {[name]: boolean}, memory?: {enabled, bank?}` | `{bot: BotDetail}` |
+| `bot.avatar` | `botId, avatarDataUrl` (null clears) | `{bot: BotDetail}` |
+| `bot.delete` | `botId` | `{}` |
 | `conversations.list` | `botId, cursor?, limit?` | `{conversations, nextCursor}`, most recently updated first |
 | `conversations.create` | `botId, title?` | `{conversation}` |
 | `history.get` | `botId, conversationId, before?, limit?` | `{messages, nextCursor}`. Messages are oldest first. Pass `nextCursor` as `before` to page back. Null means the start |
@@ -93,12 +98,8 @@ All params and results are objects. Optional params may be omitted.
 | `notify.rules.get` | `{}` | `{rules}` |
 | `notify.rules.set` | `rules` | `{rules}`. Replaces the whole list. An invalid rule is a `bad_request` |
 | `presence.report` | `idleMs, locked` | `{}`. See [Presence and push](#presence-and-push) |
-| `push.register` | `token, environment` | `{}`. See [Presence and push](#presence-and-push) |
-| `bot.create` | `id, name, soul?, avatarDataUrl?, model?` | `{bot}`, a `BotDetail`. See [Bot settings](#bot-settings) |
-| `bot.describe` | `botId` | `{bot}` |
-| `bot.configure` | `botId, name?, description?, soul?, model?, skills?, toolsets?, memory?` | `{bot}`. Changes only what is given |
-| `bot.avatar` | `botId, avatarDataUrl` | `{bot}`. Null removes the avatar |
-| `bot.delete` | `botId` | `{}`. Moves the profile to Hermes's trash |
+| `push.key` | `{}` | `{publicKey}`. See [Presence and push](#presence-and-push) |
+| `push.register` | `subscription` | `{}`. See [Presence and push](#presence-and-push) |
 
 `limit` defaults to 50, with a maximum of 200. Cursors are opaque strings.
 
@@ -113,9 +114,9 @@ Error `code`s:
 | `bad_request` | Params failed validation |
 | `unknown_op` | The server doesn't know the op |
 | `not_found` | Unknown bot, conversation, card or message |
-| `forbidden` | This device may not do that, for example answer an approval when `approvals.approvers` is narrowed |
-| `conflict` | A `clientMessageId` was reused for a different message, or `bot.create` named a bot that exists |
-| `unavailable` | The bot's profile isn't running, or `bot.create` couldn't set it up |
+| `forbidden` | This device may not do that, for example answer an approval when `approvals.approvers` is narrowed, or delete a profile that isn't a garage bot |
+| `conflict` | A `clientMessageId` was reused for a different message, or `bot.create` named a profile that exists |
+| `unavailable` | The bot's profile isn't running, or the gateway can't make bots |
 | `internal` | |
 
 The client adds its own codes: `timeout`, `connection_lost` and `closed`.
@@ -124,6 +125,8 @@ The client adds its own codes: `timeout`, `connection_lost` and `closed`.
 
 | `event` | `data` |
 |---|---|
+| `bot` | `{bot}`, a `bots.list` row. A bot was made or its settings changed. Upsert by id |
+| `bot.deleted` | `{botId}` |
 | `message` | `{message, notify}`. A message's complete current state: new, finished streaming, or edited later. Upsert by id. It replaces any draft with that id. `notify`: see [Notifications](#notifications) |
 | `message.delta` | `{botId, conversationId, messageId, offset, append}`. Streaming progress, applied as `text = text.slice(0, offset) + append` (`applyDelta`). An unknown `messageId` starts a draft |
 | `message.deleted` | `{botId, conversationId, messageId}` |
@@ -134,10 +137,30 @@ The client adds its own codes: `timeout`, `connection_lost` and `closed`.
 | `unread` | `{botId, conversationId, unreadCount, botUnreadCount, lastReadMessageId}` |
 | `notify.rules` | `{rules}`. The rules a device just set |
 | `model` | `{botId, conversationId, current}`. A conversation's model after a `model.set` settled, whether or not it changed |
-| `bot` | `{bot}`. A bot was created, or its name or avatar changed. Upsert into the `bots.list` result by id |
-| `bot.deleted` | `{botId}`. Drop the bot and its conversations |
 
 A user message is echoed as a `message` event to every device, including the sender. The sender matches it to its own message by `clientMessageId`.
+
+## Bots
+
+A bot is a Hermes profile (`~/.hermes/profiles/<id>`, or `default` for the root) whose `config.yaml` enables the garage plugin. One made by hand or by `bot.create` is listed at once, and served once Hermes picks the profile up.
+
+`BotDetail` is `{id, name, description, soul, avatar, model, skills, toolsets, memory}`:
+
+- `name`: `display_name` in the profile's `profile.yaml`, else the id title-cased. At most 64 characters.
+- `soul`: `SOUL.md`. `description`: the profile's description.
+- `avatar`: a data URL, or null. PNG, JPEG or WebP of at most 2 MB (`MAX_AVATAR_BYTES`); anything else is a `bad_request`.
+- `model`: `{provider, model}`, the bot's default model, or null. A conversation's `model.set` doesn't change it.
+- `skills`: `[{name, enabled}]`, every installed skill.
+- `toolsets`: `[{name, enabled}]`, the toolsets of garage chats (Hermes's `platform_toolsets.garage`, not the CLI's).
+- `memory`: `{enabled, bank}`. `enabled` is `memory.provider: hindsight` in `config.yaml`; `bank` is `bank_id` in `hindsight/config.json`, or null.
+
+**`bot.create`** takes an `id` matching `^[a-z][a-z0-9-]{0,31}$` (`BOT_ID_PATTERN`); Hermes refuses a few more (`hermes`, `test`, `tmp`, `root`, `sudo`) as a `bad_request`. An existing profile is a `conflict`. The gateway makes the profile with Hermes's `profiles.create`, copies in the plugins Nix provides, writes `config.yaml` from Nix's defaults with garage enabled and `model` if given, `hindsight/config.json` with the bank named after the bot, `SOUL.md`, the display name and the avatar, and the shared `.env` last. The model isn't checked at create, because Hermes checks a model against the profile's keys. A create that fails partway moves what it made to the trash. Without the defaults from Nix, `bot.create` is `unavailable`.
+
+**`bot.configure`** changes only what it's given. `skills` and `toolsets` switch the named ones and leave the rest; an unknown name is a `bad_request`. `memory.enabled` sets or clears `memory.provider`, and `memory.bank` sets the bank. Hermes checks a `model`; one it refuses is a `bad_request` whose message is Hermes's reason, and then nothing changes. Every param is checked before anything is written.
+
+**`bot.delete`** moves the profile to `~/.hermes/trash/<id>-<UTC time>`; moving it back restores it. The gateway keeps the bot's conversations. `default` and a profile that isn't a garage bot are `forbidden`.
+
+`bot.create`, `bot.configure` and `bot.avatar` emit `bot`; `bot.delete` emits `bot.deleted`.
 
 ## Messages
 
@@ -163,20 +186,6 @@ A bot sends a file as its own message: the file is its one attachment, and `text
 `model.get` returns `current: {model, provider}`, the model the conversation's next turn runs, and `providers: [{slug, name, models, totalModels, isCurrent}]`, Hermes's model picker for that conversation.
 
 `model.set` sends Hermes `/model <model> --provider <provider> --session`, so the switch applies to that conversation alone and never to the bot's config. It returns at once. Hermes's reply (the switch, or why it was refused, for example mid-turn) arrives as a `system` message, then a `model` event carries the conversation's model to every device. `model` and `provider` are single words and can't start with `-`.
-
-## Bot settings
-
-A `BotDetail` is `{id, name, description, soul, avatar, model, skills, toolsets, memory}`:
-
-- `soul`: the profile's SOUL.md.
-- `avatar`: as in `bots.list`.
-- `model`: `{provider, model}`, the bot's default, or null when its config names none. A conversation can still switch with `model.set`.
-- `skills`, `toolsets`: `[{name, enabled}]`. `bot.configure` takes `{[name]: boolean}` for the ones to switch.
-- `memory`: `{enabled, bank}`, Hindsight on or off and its bank. `bank` null means the bank named after the bot.
-
-`bot.create` takes an `id` matching `^[a-z][a-z0-9-]{0,31}$` (`BOT_ID_PATTERN`), which becomes the profile name, and a display `name`. Omitted `soul` and `model` come from the gateway's defaults for new bots. An id that exists is a `conflict`. `bot.delete` on the default profile, or on a profile garage didn't create, is `forbidden`.
-
-Every change reaches every device as a `bot` or `bot.deleted` event.
 
 ## Cards
 

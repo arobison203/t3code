@@ -1,4 +1,4 @@
-import type { BotDetail, BotToggle, ModelRef, Params } from "@garage/protocol";
+import type { BotDetail, BotSwitch, ModelRef, Params } from "@garage/protocol";
 import { isProviderDriverKind } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import { ImageIcon, Trash2Icon } from "lucide-react";
@@ -227,7 +227,7 @@ function ToggleList({
   onChange,
 }: {
   title: ReactNode;
-  items: ReadonlyArray<BotToggle>;
+  items: ReadonlyArray<BotSwitch>;
   changes: Readonly<Record<string, boolean>>;
   onChange: (changes: Readonly<Record<string, boolean>>) => void;
 }) {
