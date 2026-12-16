@@ -103,6 +103,20 @@ export function isBotId(id: string): boolean {
   return BOT_ID_PATTERN.test(id);
 }
 
+/** The id a display name suggests: "Ops Bot 2" is `ops-bot-2`. Accents drop to their letter, anything
+ * else that isn't a letter or digit becomes one dash, and a leading digit or dash is cut. Empty when
+ * nothing usable is left. */
+export function botIdFromName(name: string): string {
+  return name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^[^a-z]+/, "")
+    .slice(0, 32)
+    .replace(/-+$/, "");
+}
+
 /** A `bot` event or a `bot.*` result. Before `bots.list` answers there is no list to add to. */
 export function upsertBot(snapshot: BotsSnapshot, bot: Bot): BotsSnapshot {
   return snapshot.bots ? { ...snapshot, bots: upsertById(snapshot.bots, bot) } : snapshot;

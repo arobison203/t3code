@@ -8,6 +8,7 @@ import {
   EMPTY_BOTS_SNAPSHOT,
   EMPTY_VIEW,
   historyLoad,
+  botIdFromName,
   isBotId,
   type BotsSnapshot,
 } from "./botsModel";
@@ -90,5 +91,21 @@ describe("isBotId", () => {
     ["hal_9000", false],
   ])("%j is %s", (id, valid) => {
     expect(isBotId(id)).toBe(valid);
+  });
+});
+
+describe("botIdFromName", () => {
+  it.each([
+    ["Pip", "pip"],
+    ["Ops Bot 2", "ops-bot-2"],
+    ["  HAL 9000!  ", "hal-9000"],
+    ["Zoë", "zoe"],
+    ["9 Lives", "lives"],
+    ["---", ""],
+    ["a".repeat(40), "a".repeat(32)],
+    [`${"a".repeat(31)} b`, "a".repeat(31)],
+  ])("%s -> %s", (name, id) => {
+    expect(botIdFromName(name)).toBe(id);
+    if (id) expect(isBotId(id)).toBe(true);
   });
 });

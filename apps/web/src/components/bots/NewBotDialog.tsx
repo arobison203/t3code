@@ -2,7 +2,7 @@ import { RequestError, type ModelRef } from "@garage/protocol";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
-import { isBotId } from "~/bots/botsModel";
+import { botIdFromName, isBotId } from "~/bots/botsModel";
 import { useBotsSnapshot, useBotsStore, type BotsStore } from "~/bots/botsStore";
 import { Button } from "../ui/button";
 import {
@@ -37,18 +37,29 @@ function NewBotForm({ store, onDone }: { store: BotsStore; onDone: () => void })
   const open = useOpenBotConversation();
   const connected = useBotsSnapshot(store, (s) => s.connection.status === "open");
   const bots = useBotsSnapshot(store, (s) => s.bots);
-  const [id, setId] = useState("");
   const [name, setName] = useState("");
+  // The id follows the name until it's edited by hand.
+  const [typedId, setTypedId] = useState<string | null>(null);
+  const id = typedId ?? botIdFromName(name);
   const [soul, setSoul] = useState("");
   const [avatar, setAvatar] = useState<string | null>(null);
-  const [model, setModel] = useState<ModelRef | null>(null);
+  const [picked, setPicked] = useState<ModelRef | null>(null);
+  // Nix's defaults for new bots name no model, so a bot made without one can't answer. Start
+  // from the model of the conversation whose providers the picker lists (another bot's), and
+  // send whatever the picker shows.
+  const reference = useBotsSnapshot(
+    store,
+    (s) => Object.values(s.models).find((shown) => shown.providers !== null)?.current ?? null,
+  );
+  const model = picked ?? reference;
   // Ids the gateway said exist, for bots this list doesn't have (the default profile).
   const [taken, setTaken] = useState<ReadonlySet<string>>(new Set());
   const [creating, setCreating] = useState(false);
 
   const idValid = isBotId(id);
   const idTaken = taken.has(id) || (bots?.some((bot) => bot.id === id) ?? false);
-  const canCreate = connected && !creating && idValid && !idTaken && name.trim().length > 0;
+  const canCreate =
+    connected && !creating && idValid && !idTaken && name.trim().length > 0 && model !== null;
 
   const create = async () => {
     setCreating(true);
@@ -94,6 +105,14 @@ function NewBotForm({ store, onDone }: { store: BotsStore; onDone: () => void })
         <div className="flex flex-col gap-4">
           <AvatarField bot={{ id: id || "new", name: name || id, avatar }} onChange={setAvatar} />
           <div className="grid gap-4 sm:grid-cols-2">
+            <SettingsField id="new-bot-name" label={<T>Name</T>}>
+              <Input
+                id="new-bot-name"
+                value={name}
+                autoComplete="off"
+                onChange={(event) => setName(event.target.value)}
+              />
+            </SettingsField>
             <SettingsField id="new-bot-id" label={<T>Id</T>}>
               <Input
                 id="new-bot-id"
@@ -102,7 +121,7 @@ function NewBotForm({ store, onDone }: { store: BotsStore; onDone: () => void })
                 spellCheck={false}
                 font="mono"
                 aria-invalid={(id.length > 0 && !idValid) || idTaken || undefined}
-                onChange={(event) => setId(event.target.value)}
+                onChange={(event) => setTypedId(event.target.value)}
               />
               {id.length > 0 && !idValid ? (
                 <p className="text-destructive-foreground text-xs">
@@ -115,15 +134,11 @@ function NewBotForm({ store, onDone }: { store: BotsStore; onDone: () => void })
                 <p className="text-destructive-foreground text-xs">
                   <T>A bot with this id exists.</T>
                 </p>
-              ) : null}
-            </SettingsField>
-            <SettingsField id="new-bot-name" label={<T>Name</T>}>
-              <Input
-                id="new-bot-name"
-                value={name}
-                autoComplete="off"
-                onChange={(event) => setName(event.target.value)}
-              />
+              ) : (
+                <p className="text-muted-foreground text-xs">
+                  <T>Its Hermes profile and memory bank. Can't be changed later.</T>
+                </p>
+              )}
             </SettingsField>
           </div>
           <SettingsField id="new-bot-soul" label={<T>SOUL</T>}>
@@ -132,25 +147,18 @@ function NewBotForm({ store, onDone }: { store: BotsStore; onDone: () => void })
               value={soul}
               rows={6}
               spellCheck={false}
-              placeholder={gt`Gateway default`}
+              placeholder={gt`Hermes's default`}
               onChange={(event) => setSoul(event.target.value)}
             />
           </SettingsField>
           <SettingsField label={<T>Model</T>}>
-            <div className="flex items-center gap-2">
-              <ModelField
-                store={store}
-                botId={id}
-                value={model}
-                placeholder={gt`Gateway default`}
-                onChange={setModel}
-              />
-              {model ? (
-                <Button type="button" size="sm" variant="ghost" onClick={() => setModel(null)}>
-                  <T>Use default</T>
-                </Button>
-              ) : null}
-            </div>
+            <ModelField
+              store={store}
+              botId={id}
+              value={model}
+              placeholder={gt`Loading models…`}
+              onChange={setPicked}
+            />
           </SettingsField>
         </div>
       </DialogPanel>

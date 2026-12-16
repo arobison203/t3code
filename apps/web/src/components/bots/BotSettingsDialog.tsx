@@ -390,7 +390,7 @@ function SettingsForm({
                 store={store}
                 botId={detail.id}
                 value={model}
-                placeholder={gt`Gateway default`}
+                placeholder={gt`Not set`}
                 onChange={setModel}
               />
             </SettingsField>
