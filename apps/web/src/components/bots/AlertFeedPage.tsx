@@ -166,7 +166,7 @@ function AlertFeed({ store }: { store: BotsStore }) {
   return (
     <>
       <ol className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 py-4">
-        {sortAlerts([...alerts]).map((alert) => (
+        {sortAlerts(alerts).map((alert) => (
           <li key={alert.id}>
             <AlertCard
               alert={alert}

@@ -27,7 +27,7 @@ export function alertBadgeCount(
 ): number {
   if (!alerts || !rules) return 0;
   return alerts.filter(
-    (alert) => alert.status === "open" && alertRings([...rules], alert)?.badge === true,
+    (alert) => alert.status === "open" && alertRings(rules, alert)?.badge === true,
   ).length;
 }
 

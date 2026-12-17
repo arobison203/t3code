@@ -36,7 +36,7 @@ export function alertRuleMatches(rule: AlertRule, alert: Pick<Alert, "host" | "s
 }
 
 /** The first matching rule's settings when it rings (anything on), or null: no match, or a silent one. */
-export function alertRings(rules: AlertRule[], alert: Pick<Alert, "host" | "subject" | "type">): Notify | null {
+export function alertRings(rules: readonly AlertRule[], alert: Pick<Alert, "host" | "subject" | "type">): Notify | null {
   const rule = rules.find((r) => alertRuleMatches(r, alert));
   if (!rule || (rule.sound === null && !rule.desktop && !rule.badge)) return null;
   return { sound: rule.sound, desktop: rule.desktop, badge: rule.badge };
@@ -47,8 +47,8 @@ export type PaddockLight = "green" | "red" | "grey";
 /** The Paddock dot: grey when paddock is stale, red when an open alert rings under the current rules, else green. */
 export function paddockLight(
   paddock: PaddockStatus | null,
-  alerts: Alert[],
-  rules: AlertRule[],
+  alerts: readonly Alert[],
+  rules: readonly AlertRule[],
   now: number = Date.now(),
 ): PaddockLight {
   if (!paddock?.lastSeenAt || now - Date.parse(paddock.lastSeenAt) > paddock.staleAfterS * 1000) return "grey";
@@ -56,7 +56,7 @@ export function paddockLight(
 }
 
 /** Open first, then the most recently updated. */
-export function sortAlerts(alerts: Alert[]): Alert[] {
+export function sortAlerts(alerts: readonly Alert[]): Alert[] {
   return [...alerts].sort(
     (a, b) => Number(b.status === "open") - Number(a.status === "open") || b.updatedAt.localeCompare(a.updatedAt),
   );
