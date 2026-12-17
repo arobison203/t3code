@@ -1,4 +1,11 @@
-import type { BotDetail, BotSwitch, ModelRef, Params, SkillOffer } from "@garage/protocol";
+import type {
+  BotDetail,
+  BotServer,
+  BotSwitch,
+  ModelRef,
+  Params,
+  SkillOffer,
+} from "@garage/protocol";
 import { isProviderDriverKind } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import { ImageIcon, Trash2Icon } from "lucide-react";
@@ -220,6 +227,52 @@ function SettingsLoader({ botId, onDone }: { botId: string; onDone: () => void }
 }
 
 /** Only the switches the user flipped, so a skill added meanwhile keeps its state. */
+/** The MCP servers the host offers. One whose entry was set by hand can't be switched here. */
+function ServerList({
+  items,
+  changes,
+  onChange,
+}: {
+  items: ReadonlyArray<BotServer>;
+  changes: Readonly<Record<string, boolean>>;
+  onChange: (changes: Readonly<Record<string, boolean>>) => void;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <section className="flex flex-col gap-1.5">
+      <h3 className="font-medium text-sm">
+        <T>Servers</T>
+      </h3>
+      <div className="flex flex-col rounded-lg border">
+        {items.map((item) => (
+          <label
+            key={item.name}
+            className="flex items-center justify-between gap-3 border-b px-3 py-1.5 text-sm last:border-b-0"
+          >
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate font-mono text-xs">{item.name}</span>
+              <span className="text-muted-foreground text-xs">
+                {item.editable ? item.description : <T>Set by hand in this bot&apos;s config</T>}
+              </span>
+            </span>
+            {item.editable ? (
+              <Switch
+                checked={changes[item.name] ?? item.enabled}
+                onCheckedChange={(next) => {
+                  const rest = Object.fromEntries(
+                    Object.entries(changes).filter(([name]) => name !== item.name),
+                  );
+                  onChange(next === item.enabled ? rest : { ...rest, [item.name]: next });
+                }}
+              />
+            ) : null}
+          </label>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function ToggleList({
   title,
   items,
@@ -352,7 +405,7 @@ function SettingsForm({
   const [toolsets, setToolsets] = useState<Readonly<Record<string, boolean>>>({});
   const [memoryEnabled, setMemoryEnabled] = useState(detail.memory.enabled);
   const [bank, setBank] = useState(detail.memory.bank ?? "");
-  const [t3, setT3] = useState(detail.t3?.enabled ?? false);
+  const [servers, setServers] = useState<Readonly<Record<string, boolean>>>({});
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
@@ -369,7 +422,7 @@ function SettingsForm({
     // A cleared bank goes back to the one named after the bot.
     changes.memory = { enabled: memoryEnabled, bank: bank.trim() || detail.id };
   }
-  if (detail.t3?.editable && t3 !== detail.t3.enabled) changes.t3 = { enabled: t3 };
+  if (Object.keys(servers).length > 0) changes.servers = servers;
   const avatarChanged = avatar !== detail.avatar;
   const changed = avatarChanged || Object.keys(changes).length > 1;
   const canSave = connected && !saving && changed && name.trim().length > 0;
@@ -485,21 +538,7 @@ function SettingsForm({
                 </SettingsField>
               ) : null}
             </section>
-            {detail.t3 ? (
-              <section className="flex flex-col gap-1.5">
-                <label className="flex items-center justify-between gap-3 font-medium text-sm">
-                  <T>T3</T>
-                  {detail.t3.editable ? <Switch checked={t3} onCheckedChange={setT3} /> : null}
-                </label>
-                <p className="text-muted-foreground text-xs">
-                  {detail.t3.editable ? (
-                    <T>Starts T3 threads, and wakes when one finishes or needs input.</T>
-                  ) : (
-                    <T>Set by hand in this bot&apos;s config, or the gateway has no T3.</T>
-                  )}
-                </p>
-              </section>
-            ) : null}
+            <ServerList items={detail.servers ?? []} changes={servers} onChange={setServers} />
             <ToggleList
               title={<T>Skills</T>}
               items={detail.skills}
