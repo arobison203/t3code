@@ -11,3 +11,13 @@ export function useOpenBotConversation() {
     void navigate({ to: "/bots/$botId/$conversationId", params: { botId, conversationId } });
   };
 }
+
+/** The Paddock feed of lab alerts. */
+export function useOpenAlertFeed() {
+  const navigate = useNavigate();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  return () => {
+    if (isMobile) setOpenMobile(false);
+    void navigate({ to: "/bots/alerts" });
+  };
+}

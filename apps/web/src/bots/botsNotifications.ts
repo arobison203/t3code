@@ -11,7 +11,7 @@ export function setShownBotConversation(ref: ConversationRef | null) {
   shownConversation = ref ? conversationKey(ref) : null;
 }
 
-const windowFocused = () => document.visibilityState === "visible" && document.hasFocus();
+export const windowFocused = () => document.visibilityState === "visible" && document.hasFocus();
 
 /**
  * Presents the gateway's `notify` for each bot message, independent of T3 Code's own notification
