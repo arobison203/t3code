@@ -2,6 +2,8 @@ import {
   applyDelta,
   BOT_ID_PATTERN,
   type ActivityState,
+  type Alert,
+  type AlertRule,
   type ApprovalCard,
   type ApprovalOutcome,
   type Bot,
@@ -12,9 +14,12 @@ import {
   type ModelProvider,
   type ModelRef,
   type NotifyRule,
+  type PaddockStatus,
   type QuestionCard,
   type QuestionOutcome,
 } from "@garage/protocol";
+
+import { upsertAlert } from "./alertsModel";
 
 export interface ConversationRef {
   readonly botId: string;
@@ -64,6 +69,12 @@ export interface BotsSnapshot {
   readonly activity: Readonly<Record<string, ShownActivity>>;
   readonly models: Readonly<Record<string, ShownModel>>;
   readonly rules: ReadonlyArray<NotifyRule> | null;
+  /** The gateway's welcome lists feature `alerts`. Older gateways have no lab alerts. */
+  readonly alertsAvailable: boolean;
+  /** Null until `alerts.list` and `alert.rules.get` answer. */
+  readonly alerts: ReadonlyArray<Alert> | null;
+  readonly alertRules: ReadonlyArray<AlertRule> | null;
+  readonly paddock: PaddockStatus | null;
   /** Object URLs of attachment bytes fetched or sent, by attachment id. */
   readonly attachmentUrls: Readonly<Record<string, string>>;
   /** Keyed by "bots", `conversationsLoad(botId)` or `historyLoad(ref)`. */
@@ -80,6 +91,10 @@ export const EMPTY_BOTS_SNAPSHOT: BotsSnapshot = {
   activity: {},
   models: {},
   rules: null,
+  alertsAvailable: false,
+  alerts: null,
+  alertRules: null,
+  paddock: null,
   attachmentUrls: {},
   loadErrors: {},
 };
@@ -411,6 +426,12 @@ export function applyEvent(snapshot: BotsSnapshot, frame: EventFrame): BotsSnaps
       return upsertBot(snapshot, frame.data.bot);
     case "bot.deleted":
       return withoutBot(snapshot, frame.data.botId);
+    case "alert":
+      return { ...snapshot, alerts: upsertAlert(snapshot.alerts, frame.data.alert) };
+    case "alert.rules":
+      return { ...snapshot, alertRules: frame.data.rules };
+    case "paddock":
+      return { ...snapshot, paddock: frame.data.paddock };
   }
 }
 
