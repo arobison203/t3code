@@ -352,6 +352,7 @@ function SettingsForm({
   const [toolsets, setToolsets] = useState<Readonly<Record<string, boolean>>>({});
   const [memoryEnabled, setMemoryEnabled] = useState(detail.memory.enabled);
   const [bank, setBank] = useState(detail.memory.bank ?? "");
+  const [t3, setT3] = useState(detail.t3?.enabled ?? false);
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
@@ -368,6 +369,7 @@ function SettingsForm({
     // A cleared bank goes back to the one named after the bot.
     changes.memory = { enabled: memoryEnabled, bank: bank.trim() || detail.id };
   }
+  if (detail.t3?.editable && t3 !== detail.t3.enabled) changes.t3 = { enabled: t3 };
   const avatarChanged = avatar !== detail.avatar;
   const changed = avatarChanged || Object.keys(changes).length > 1;
   const canSave = connected && !saving && changed && name.trim().length > 0;
@@ -483,6 +485,21 @@ function SettingsForm({
                 </SettingsField>
               ) : null}
             </section>
+            {detail.t3 ? (
+              <section className="flex flex-col gap-1.5">
+                <label className="flex items-center justify-between gap-3 font-medium text-sm">
+                  <T>T3</T>
+                  {detail.t3.editable ? <Switch checked={t3} onCheckedChange={setT3} /> : null}
+                </label>
+                <p className="text-muted-foreground text-xs">
+                  {detail.t3.editable ? (
+                    <T>Starts T3 threads, and wakes when one finishes or needs input.</T>
+                  ) : (
+                    <T>Set by hand in this bot&apos;s config, or the gateway has no T3.</T>
+                  )}
+                </p>
+              </section>
+            ) : null}
             <ToggleList
               title={<T>Skills</T>}
               items={detail.skills}

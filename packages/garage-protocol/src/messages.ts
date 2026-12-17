@@ -55,6 +55,13 @@ export interface BotDetail {
   toolsets: BotSwitch[];
   /** Hindsight: `memory.provider` in `config.yaml`, and `bank_id` in `hindsight/config.json`. */
   memory: { enabled: boolean; bank: string | null };
+  /**
+   * T3 Code: the bot's `mcp_servers.t3`, the host's T3 proxy at its own path, with
+   * events, so a thread it starts wakes it when it finishes or needs input.
+   * `editable` is false when the host has no T3 proxy or the entry was set by
+   * hand. Absent from a gateway older than it.
+   */
+  t3?: { enabled: boolean; editable: boolean };
 }
 
 /** The most bytes an avatar may decode to (Hermes's limit). */
@@ -271,6 +278,7 @@ export interface Ops {
       skills?: Record<string, boolean>;
       toolsets?: Record<string, boolean>;
       memory?: { enabled: boolean; bank?: string };
+      t3?: { enabled: boolean };
     };
     result: { bot: BotDetail };
   };
