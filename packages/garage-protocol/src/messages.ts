@@ -410,6 +410,14 @@ export interface Ops {
   "push.key": { params: Record<string, never>; result: { publicKey: string } };
   /** This device's Web Push subscription, replacing its last one. Feature `push`. */
   "push.register": { params: { subscription: PushSubscriptionData }; result: Record<string, never> };
+  /**
+   * The alert feed: every open alert, then the most recently updated resolved
+   * ones, up to `limit` (default 50, at most 200) in all. Feature `alerts`.
+   */
+  "alerts.list": { params: { limit?: number }; result: { alerts: Alert[]; paddock: PaddockStatus } };
+  "alert.rules.get": { params: Record<string, never>; result: { rules: AlertRule[] } };
+  /** Replaces the whole list. First match wins; no match is silent. */
+  "alert.rules.set": { params: { rules: AlertRule[] }; result: { rules: AlertRule[] } };
 }
 
 /** A browser's `PushSubscription.toJSON()`. */
@@ -418,8 +426,10 @@ export interface PushSubscriptionData {
   keys: { p256dh: string; auth: string };
 }
 
-/** A push's payload, decrypted by the app's service worker. Tapping it opens the conversation. */
-export interface PushPayload {
+/** A push's payload, decrypted by the app's service worker. Tapping it opens the conversation, or the alert feed. */
+export type PushPayload = MessagePushPayload | AlertPushPayload;
+
+export interface MessagePushPayload {
   title: string;
   body: string;
   /** The rule asked for a sound. */
@@ -429,6 +439,85 @@ export interface PushPayload {
   botId: string;
   conversationId: string;
   messageId: string;
+}
+
+/** An alert's push: titled "Paddock", with the alert's title as its body. Never the detail. */
+export interface AlertPushPayload {
+  title: string;
+  body: string;
+  sound: boolean;
+  /** The badge, when the rule counts toward it. */
+  badge: number | null;
+  alertId: string;
+}
+
+// ── Alerts ─────────────────────────────────────────────────────────────────
+
+/**
+ * What a problem is. paddock decides problems; hosts report what happened.
+ * - unit-failed: a systemd unit on `host` failed (`subject`: the unit, without `.service`)
+ * - host-silent: no heartbeat from `host` in 5 min (15 during a deploy)
+ * - check-down / check-slow: an active check paddock runs (`subject`: the check)
+ * - garage-unreachable: paddock can't deliver to garage
+ * - deploy-failed / deploy-ok: one commit across the fleet (`host` "fleet", `subject` the short revision)
+ */
+export const ALERT_TYPES = [
+  "unit-failed",
+  "host-silent",
+  "check-down",
+  "check-slow",
+  "garage-unreachable",
+  "deploy-failed",
+  "deploy-ok",
+] as const;
+export type AlertType = (typeof ALERT_TYPES)[number];
+
+export const ALERT_STATUSES = ["open", "resolved"] as const;
+export type AlertStatus = (typeof ALERT_STATUSES)[number];
+
+/**
+ * A problem paddock opened: one card, updated in place. It can ring only when it
+ * opens. A reopen within 30 min of resolving is a flap: the same alert, `flaps`
+ * one higher, and it never rings.
+ */
+export interface Alert {
+  /** paddock's id. Upsert by it. */
+  id: string;
+  host: string;
+  subject: string;
+  type: AlertType;
+  status: AlertStatus;
+  flaps: number;
+  /** One line, e.g. "hermes-state failed on bots". A push's body. */
+  title: string;
+  /** Plain text: the unit's last journal lines, the check's output, the deploy's hosts. May be empty. */
+  detail: string;
+  openedAt: Timestamp;
+  resolvedAt: Timestamp | null;
+  updatedAt: Timestamp;
+  /** Whether it rang when it opened: a rule matched and asked for a sound, desktop or badge. */
+  rang: boolean;
+}
+
+/**
+ * One alert rule. `host`, `subject` and `type` are globs (`*` any run, `?` one
+ * character); an omitted one matches anything. A rule whose sound, desktop and
+ * badge are all off matches and stays silent: "Stop ringing for this".
+ */
+export interface AlertRule extends Notify {
+  host?: string;
+  subject?: string;
+  type?: string;
+}
+
+/**
+ * paddock as garage last heard from it. Stale (`lastSeenAt` older than
+ * `staleAfterS`, or null) shows grey. `inventory` fills the rule editor's pickers.
+ */
+export interface PaddockStatus {
+  lastSeenAt: Timestamp | null;
+  staleAfterS: number;
+  inventory: { hosts: string[]; subjects: string[] };
 }
 
 export type Op = keyof Ops;
@@ -461,6 +550,9 @@ const opNames: Record<Op, true> = {
   "presence.report": true,
   "push.key": true,
   "push.register": true,
+  "alerts.list": true,
+  "alert.rules.get": true,
+  "alert.rules.set": true,
 };
 export const OPS = Object.keys(opNames) as Op[];
 export type Params<O extends Op> = Ops[O]["params"];
@@ -554,6 +646,15 @@ export interface Events {
   "notify.rules": { rules: NotifyRule[] };
   /** After a `model.set`: the conversation's model now, whether or not the switch took. */
   model: { botId: string; conversationId: string; current: ModelRef };
+  /**
+   * An alert opened, changed or resolved. Upsert by `alert.id`. `notify` is set
+   * when it rings now: it just opened and a rule matched. Otherwise null.
+   */
+  alert: { alert: Alert; notify: Notify | null };
+  /** A device replaced the alert rules. */
+  "alert.rules": { rules: AlertRule[] };
+  /** paddock reported in (about every 60 s), or its inventory changed. */
+  paddock: { paddock: PaddockStatus };
 }
 
 export type EventName = keyof Events;
@@ -575,6 +676,9 @@ const eventNames: Record<EventName, true> = {
   unread: true,
   "notify.rules": true,
   model: true,
+  alert: true,
+  "alert.rules": true,
+  paddock: true,
 };
 export const EVENT_NAMES = Object.keys(eventNames) as EventName[];
 export type EventData<E extends EventName> = Events[E];
