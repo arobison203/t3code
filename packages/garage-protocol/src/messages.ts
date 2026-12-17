@@ -56,12 +56,21 @@ export interface BotDetail {
   /** Hindsight: `memory.provider` in `config.yaml`, and `bank_id` in `hindsight/config.json`. */
   memory: { enabled: boolean; bank: string | null };
   /**
-   * T3 Code: the bot's `mcp_servers.t3`, the host's T3 proxy at its own path, with
-   * events, so a thread it starts wakes it when it finishes or needs input.
-   * `editable` is false when the host has no T3 proxy or the entry was set by
-   * hand. Absent from a gateway older than it.
+   * The MCP servers the host offers (T3 Code, Plane, GitHub, ...). On, the bot's
+   * `mcp_servers.<name>` is the server's proxy at the bot's own path. `editable`
+   * is false when the bot's entry was set by hand. Absent from an older gateway.
    */
+  servers?: BotServer[];
+  /** The `t3` entry of `servers`, for clients from before it. */
   t3?: { enabled: boolean; editable: boolean };
+}
+
+/** One MCP server a bot can switch on. */
+export interface BotServer {
+  name: string;
+  description: string;
+  enabled: boolean;
+  editable: boolean;
 }
 
 /** The most bytes an avatar may decode to (Hermes's limit). */
@@ -278,6 +287,8 @@ export interface Ops {
       skills?: Record<string, boolean>;
       toolsets?: Record<string, boolean>;
       memory?: { enabled: boolean; bank?: string };
+      servers?: Record<string, boolean>;
+      /** `servers.t3`, for clients from before `servers`. */
       t3?: { enabled: boolean };
     };
     result: { bot: BotDetail };
