@@ -97,6 +97,35 @@ function chatAttachmentFor(
     : { type: "file", id, name, mimeType, sizeBytes: size };
 }
 
+const startsRun = (message: ShownMessage) =>
+  message.role === "user" || message.source === "cron" || message.source === "proactive";
+
+/**
+ * Each run with its reply last. Hermes may post a turn's tool progress after its reply starts;
+ * the gateway marks that progress `work` once the turn ends, so the reply (the run's message
+ * that isn't work) goes last and the run folds its work above it. A run still going, or from a
+ * gateway without `work`, keeps its order.
+ */
+function replyLast(messages: ReadonlyArray<ShownMessage>): ReadonlyArray<ShownMessage> {
+  const out: ShownMessage[] = [];
+  let run: ShownMessage[] = [];
+  const flush = () => {
+    const reply = run.findLast((m) => m.role === "assistant" && m.work === false);
+    if (reply && run.some((m) => m.work === true)) {
+      out.push(...run.filter((m) => m !== reply), reply);
+    } else {
+      out.push(...run);
+    }
+    run = [];
+  };
+  for (const message of messages) {
+    if (startsRun(message)) flush();
+    run.push(message);
+  }
+  flush();
+  return out;
+}
+
 const SCHEDULED = msg({ context: "a bot message a scheduled job sent" })`Scheduled result`;
 
 /**
@@ -110,9 +139,9 @@ export function timelineEntriesFor(
   resolve: MessageResolver,
 ): ReadonlyArray<TimelineEntry> {
   let runId: RunId | null = null;
-  return messages.flatMap((message): TimelineEntry[] => {
+  return replyLast(messages).flatMap((message): TimelineEntry[] => {
     const { id, createdAt, text } = message;
-    if (message.role === "user" || message.source === "cron" || message.source === "proactive") {
+    if (startsRun(message)) {
       runId = RunId.make(`run:${id}`);
     }
     const work = (workId: string, label: string): TimelineEntry => ({

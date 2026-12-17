@@ -39,10 +39,12 @@ import {
   upsertBot,
   upsertMessage,
   withoutBot,
+  withoutConversation,
   type BotsSnapshot,
   type ConversationRef,
   type ShownMessage,
 } from "./botsModel";
+import { useBotDraftStore } from "./botDraftStore";
 import { useBotsConnectionSettings, type BotsConnectionSettings } from "./botsSettings";
 
 const HISTORY_PAGE = 50;
@@ -88,6 +90,7 @@ function createBotsStore(settings: BotsConnectionSettings) {
   const pendingUploads = new Map<string, ReadonlyArray<AttachmentUpload>>();
   const attachmentLoads = new Map<string, Promise<string>>();
   const botDeletedListeners = new Set<(botId: string) => void>();
+  const conversationDeletedListeners = new Set<(ref: ConversationRef) => void>();
 
   const update = (change: (current: BotsSnapshot) => BotsSnapshot) => {
     const next = change(snapshot);
@@ -225,6 +228,20 @@ function createBotsStore(settings: BotsConnectionSettings) {
     if (shown) for (const listener of botDeletedListeners) listener(botId);
   };
 
+  /** From our own `conversation.delete` and from the event it causes; listeners hear it once. */
+  const removeConversation = (ref: ConversationRef) => {
+    const key = conversationKey(ref);
+    const shown =
+      (snapshot.conversations[ref.botId]?.some((c) => c.id === ref.conversationId) ?? false) ||
+      key in snapshot.views;
+    requested.delete(historyLoad(ref));
+    requested.delete(`model:${key}`);
+    markedRead.delete(key);
+    useBotDraftStore.getState().setDraft(key, "");
+    update((s) => withoutConversation(s, ref));
+    if (shown) for (const listener of conversationDeletedListeners) listener(ref);
+  };
+
   const stop = () => {
     client?.close();
     client = null;
@@ -262,6 +279,10 @@ function createBotsStore(settings: BotsConnectionSettings) {
       if (client !== current) return;
       if (frame.event === "bot.deleted") {
         removeBot(frame.data.botId);
+        return;
+      }
+      if (frame.event === "conversation.deleted") {
+        removeConversation(frame.data);
         return;
       }
       update((s) => applyEvent(s, frame));
@@ -450,6 +471,23 @@ function createBotsStore(settings: BotsConnectionSettings) {
     deleteBot: async (botId: string) => {
       await request("bot.delete", { botId });
       removeBot(botId);
+    },
+    deleteConversation: async (ref: ConversationRef) => {
+      await request("conversation.delete", ref);
+      removeConversation(ref);
+    },
+    /** Hermes's `/new`. Its reply arrives as a `system` message. */
+    resetConversation: async (ref: ConversationRef) => {
+      await request("conversation.reset", ref);
+    },
+    /** Hermes's `/compress`. Its reply arrives as a `system` message. */
+    compactConversation: async (ref: ConversationRef) => {
+      await request("conversation.compact", ref);
+    },
+    /** A conversation left its bot's list: deleted here or on another device. */
+    onConversationDeleted: (listener: (ref: ConversationRef) => void) => {
+      conversationDeletedListeners.add(listener);
+      return () => void conversationDeletedListeners.delete(listener);
     },
     /** A bot left the list: deleted here or on another device. */
     onBotDeleted: (listener: (botId: string) => void) => {

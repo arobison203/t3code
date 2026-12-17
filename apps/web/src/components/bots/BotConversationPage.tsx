@@ -33,7 +33,8 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { BotAvatar } from "./BotAvatar";
+import { BotPresenceAvatar } from "./BotAvatar";
+import { BotConversationMenu } from "./BotConversationMenu";
 import { BotConversationView } from "./BotConversationView";
 import { BotDetailsPanel } from "./BotDetailsPanel";
 import { BotsSettingsMenu } from "./BotsSettingsMenu";
@@ -64,6 +65,21 @@ export function BotConversationPage({
       }),
     [store, botId, navigate],
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves to the bot's newest conversation when this one is deleted, here or on another device
+  useEffect(
+    () =>
+      store?.onConversationDeleted((deleted) => {
+        if (deleted.botId !== botId || deleted.conversationId !== conversationId) return;
+        const newest = store.getSnapshot().conversations[botId]?.[0]?.id ?? "new";
+        void navigate({
+          to: "/bots/$botId/$conversationId",
+          params: { botId, conversationId: newest },
+          replace: true,
+        });
+      }),
+    [store, botId, conversationId, navigate],
+  );
+  const connected = useBotsSnapshot(store, (s) => s.connection.status === "open");
   const [detailsOpen, setDetailsOpen] = useLocalStorage(DETAILS_OPEN_KEY, false, Schema.Boolean);
   const isNew = conversationId === "new";
   const key = conversationKey({ botId, conversationId });
@@ -72,9 +88,8 @@ export function BotConversationPage({
   const bot = useBotsSnapshot(store, (s) => s.bots?.find((b) => b.id === botId));
   const botName = bot?.name ?? botId;
   const conversations = useBotsSnapshot(store, (s) => s.conversations[botId]) ?? NO_CONVERSATIONS;
-  const title = isNew
-    ? gt`New conversation`
-    : conversations.find((c) => c.id === conversationId)?.title || gt`Untitled`;
+  const current = conversations.find((c) => c.id === conversationId);
+  const title = isNew ? gt`New conversation` : current?.title || gt`Untitled`;
   const startNew = () => open(botId, "new");
   const titleHeading = (
     <h2 className="min-w-0" dir={textDirection(title)}>
@@ -92,7 +107,11 @@ export function BotConversationPage({
           <WorkspaceBreadcrumb ariaLabel={gt`Conversation breadcrumb`} className="flex-1">
             <WorkspaceBreadcrumbItem className="shrink">
               <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-muted-foreground">
-                <BotAvatar bot={bot ?? { id: botId, name: botName }} className="size-4 text-2xs" />
+                <BotPresenceAvatar
+                  bot={bot ?? { id: botId, name: botName }}
+                  className="size-4 text-2xs"
+                  dotClassName="size-1.5 ring-1 ring-background"
+                />
                 <WorkspaceBreadcrumbText>{botName}</WorkspaceBreadcrumbText>
               </span>
             </WorkspaceBreadcrumbItem>
@@ -167,6 +186,16 @@ export function BotConversationPage({
               </Button>
             }
           />
+          {store && settings && !isNew ? (
+            <BotConversationMenu
+              store={store}
+              conversation={{ botId, conversationId }}
+              title={title}
+              // Unknown until the list loads; an older gateway doesn't say, and refuses home itself.
+              home={current === undefined || current.home === true}
+              connected={connected}
+            />
+          ) : null}
           <BotsSettingsMenu variant="ghost" />
           <div
             className="flex items-center [-webkit-app-region:no-drag]"
