@@ -1,24 +1,19 @@
 import type { Bot, NotifyKind, NotifyRule } from "@garage/protocol";
 import { T, useGT } from "gt-react";
 import {
-  ArrowDownIcon,
-  ArrowUpIcon,
   AppWindowIcon,
   BotIcon,
   CircleDotIcon,
-  PencilIcon,
   PlayIcon,
   PlusIcon,
   Trash2Icon,
   Volume2Icon,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 import type { BotsSnapshot } from "~/bots/botsModel";
 import {
-  addCustomSound,
   BUNDLED_SOUNDS,
-  MAX_CUSTOM_SOUND_BYTES,
   previewBotSound,
   removeCustomSound,
   useCustomSoundNames,
@@ -43,22 +38,13 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Label } from "../ui/label";
-import {
-  Select,
-  SelectItem,
-  SelectPopup,
-  SelectSeparator,
-  SelectTrigger,
-  SelectValue,
-} from "../ui/select";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Switch } from "../ui/switch";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
+import { AlertRulesSection } from "./AlertRules";
 import { BotAvatar } from "./BotAvatar";
+import { NotifyFields, requestDesktopPermissionFor, RuleRowActions } from "./RuleParts";
 
 const ANY = "any";
-const ADD_SOUND = "\u0000add";
-const NO_SOUND = "\u0000none";
 
 const NO_BOTS: ReadonlyArray<Bot> = [];
 
@@ -213,6 +199,7 @@ function NotificationsPanel({ onDone }: { onDone: () => void }) {
                 <T>Add rule</T>
               </Button>
             ) : null}
+            <AlertRulesSection />
             {customSounds.length > 0 ? (
               <section className="mt-2 flex flex-col gap-1">
                 <h3 className="font-medium text-muted-foreground text-xs">
@@ -318,64 +305,14 @@ function RuleRow({
           )}
         </span>
       </div>
-      <div className="flex shrink-0 items-center">
-        <SharedTooltipTrigger
-          label={gt`Move up`}
-          render={
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={gt`Move up`}
-              disabled={disabled || first}
-              onClick={() => onMove(-1)}
-            >
-              <ArrowUpIcon />
-            </Button>
-          }
-        />
-        <SharedTooltipTrigger
-          label={gt`Move down`}
-          render={
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={gt`Move down`}
-              disabled={disabled || last}
-              onClick={() => onMove(1)}
-            >
-              <ArrowDownIcon />
-            </Button>
-          }
-        />
-        <SharedTooltipTrigger
-          label={gt`Edit rule`}
-          render={
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={gt`Edit rule`}
-              disabled={disabled}
-              onClick={onEdit}
-            >
-              <PencilIcon />
-            </Button>
-          }
-        />
-        <SharedTooltipTrigger
-          label={gt`Delete rule`}
-          render={
-            <Button
-              size="icon-xs"
-              variant="ghost-destructive"
-              aria-label={gt`Delete rule`}
-              disabled={disabled}
-              onClick={onDelete}
-            >
-              <Trash2Icon />
-            </Button>
-          }
-        />
-      </div>
+      <RuleRowActions
+        disabled={disabled}
+        first={first}
+        last={last}
+        onEdit={onEdit}
+        onMove={onMove}
+        onDelete={onDelete}
+      />
     </div>
   );
 }
@@ -397,39 +334,16 @@ function RuleEditor({
   const kinds = useKindLabels();
   const views = useBotsSnapshot(store, (s) => s.views);
   const conversations = useBotsSnapshot(store, (s) => s.conversations);
-  const customSounds = useCustomSoundNames();
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<RuleDraft>(rule);
-  const [permissionNote, setPermissionNote] = useState<string | null>(null);
   const jobs = seenJobNames(views, conversations);
-  const soundNames = [...BUNDLED_SOUNDS.map((sound) => sound.name), ...customSounds];
-  // A rule set elsewhere can name a sound this device doesn't have.
-  if (draft.sound && !soundNames.includes(draft.sound)) soundNames.push(draft.sound);
   const set = (change: Partial<RuleDraft>) => setDraft((current) => ({ ...current, ...change }));
-
-  const enableDesktop = async (on: boolean) => {
-    set({ desktop: on });
-    setPermissionNote(null);
-    if (!on || typeof Notification === "undefined" || Notification.permission === "granted") return;
-    const permission =
-      Notification.permission === "default"
-        ? await Notification.requestPermission().catch(() => "denied" as const)
-        : Notification.permission;
-    if (permission !== "granted") {
-      setPermissionNote(
-        gt`Allow notifications for T3 Code in your browser or system settings to see these.`,
-      );
-    }
-  };
 
   return (
     <form
       className="flex flex-col gap-3 rounded-lg border bg-card p-3"
       onSubmit={(event) => {
         event.preventDefault();
-        if (draft.desktop && typeof Notification !== "undefined") {
-          if (Notification.permission === "default") void Notification.requestPermission();
-        }
+        requestDesktopPermissionFor(draft);
         onSave(normalizeRule(draft));
       }}
     >
@@ -518,93 +432,8 @@ function RuleEditor({
             </Autocomplete>
           </div>
         ) : null}
-        <div className="flex flex-col gap-1.5 sm:col-span-2">
-          <Label>
-            <T>Sound</T>
-          </Label>
-          <div className="flex items-center gap-1.5">
-            <Select
-              value={draft.sound ?? NO_SOUND}
-              onValueChange={(value) => {
-                if (value === ADD_SOUND) {
-                  fileInputRef.current?.click();
-                  return;
-                }
-                set({ sound: value === NO_SOUND ? null : String(value) });
-                if (value !== NO_SOUND) previewBotSound(String(value));
-              }}
-            >
-              <SelectTrigger size="sm" className="flex-1" aria-label={gt`Sound`}>
-                <SelectValue>{draft.sound ?? gt`No sound`}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup alignItemWithTrigger={false}>
-                <SelectItem value={NO_SOUND}>
-                  <T>No sound</T>
-                </SelectItem>
-                <SelectSeparator />
-                {soundNames.map((name) => (
-                  <SelectItem key={name} value={name}>
-                    {name}
-                  </SelectItem>
-                ))}
-                <SelectSeparator />
-                <SelectItem value={ADD_SOUND}>
-                  <span className="flex items-center gap-2">
-                    <PlusIcon />
-                    <T>Add a sound from a file…</T>
-                  </span>
-                </SelectItem>
-              </SelectPopup>
-            </Select>
-            <SharedTooltipTrigger
-              label={gt`Play`}
-              render={
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="outline"
-                  aria-label={gt`Play the sound`}
-                  disabled={draft.sound === null}
-                  onClick={() => draft.sound && previewBotSound(draft.sound)}
-                >
-                  <PlayIcon />
-                </Button>
-              }
-            />
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="audio/*"
-              className="hidden"
-              onChange={(event) => {
-                const file = event.currentTarget.files?.[0];
-                event.currentTarget.value = "";
-                if (!file) return;
-                if (file.size > MAX_CUSTOM_SOUND_BYTES || !file.type.startsWith("audio/")) {
-                  toastManager.add({
-                    type: "error",
-                    title: gt`Choose an audio file under 2 MB`,
-                  });
-                  return;
-                }
-                void addCustomSound(file).then((name) => {
-                  set({ sound: name });
-                  previewBotSound(name);
-                });
-              }}
-            />
-          </div>
-        </div>
-        <label className="flex items-center justify-between gap-3 text-sm">
-          <T>Desktop notification</T>
-          <Switch checked={draft.desktop} onCheckedChange={(on) => void enableDesktop(on)} />
-        </label>
-        <label className="flex items-center justify-between gap-3 text-sm">
-          <T>Count on the app badge</T>
-          <Switch checked={draft.badge} onCheckedChange={(badge) => set({ badge })} />
-        </label>
+        <NotifyFields value={draft} onChange={set} />
       </div>
-      {permissionNote ? <p className="text-warning-foreground text-xs">{permissionNote}</p> : null}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="outline" size="sm" onClick={onCancel}>
           <T>Cancel</T>
