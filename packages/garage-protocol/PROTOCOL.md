@@ -77,14 +77,17 @@ All params and results are objects. Optional params may be omitted.
 | `op` | Params | Result |
 |---|---|---|
 | `ping` | `{}` | `{}` |
-| `bots.list` | `{}` | `{bots: Bot[]}`. A bot is `{id, name, unreadCount, avatar}`. `avatar` is the Hermes profile's avatar as a data URL, or null |
+| `bots.list` | `{}` | `{bots: Bot[]}`. A bot is `{id, name, unreadCount, avatar, online, lastMessage, updatedAt}`. `avatar` is the Hermes profile's avatar as a data URL, or null. `online`: the profile is running in Hermes. `lastMessage` and `updatedAt` are its most recently updated conversation's, or null with none |
 | `bot.create` | `id, name, soul?, avatarDataUrl?, model?: {provider, model}` | `{bot: BotDetail}`. See [Bots](#bots) |
 | `bot.describe` | `botId` | `{bot: BotDetail}` |
 | `bot.configure` | `botId, name?, description?, soul?, model?: {provider, model}, skills?: {[name]: boolean}, toolsets?: {[name]: boolean}, memory?: {enabled, bank?}, servers?: {[name]: boolean}, t3?: {enabled}` | `{bot: BotDetail}` |
 | `bot.avatar` | `botId, avatarDataUrl` (null clears) | `{bot: BotDetail}` |
 | `bot.delete` | `botId` | `{}` |
-| `conversations.list` | `botId, cursor?, limit?` | `{conversations, nextCursor}`, most recently updated first |
+| `conversations.list` | `botId, cursor?, limit?` | `{conversations, nextCursor}`, most recently updated first. A conversation is `{id, botId, title, home, createdAt, updatedAt, lastMessage, unreadCount, lastReadMessageId, activity}`; `home` marks the bot's home conversation, where scheduled results go |
 | `conversations.create` | `botId, title?` | `{conversation}` |
+| `conversation.delete` | `botId, conversationId` | `{}`. Deletes the conversation and its messages for good. `forbidden` for the bot's home conversation, `conflict` while the bot works in it or one of its cards waits |
+| `conversation.reset` | `botId, conversationId` | `{}`. Hermes's `/new`: the next turn starts a fresh session. See [Commands](#commands) |
+| `conversation.compact` | `botId, conversationId` | `{}`. Hermes's `/compress`: summarizes the conversation's context. See [Commands](#commands) |
 | `history.get` | `botId, conversationId, before?, limit?` | `{messages, nextCursor}`. Messages are oldest first. Pass `nextCursor` as `before` to page back. Null means the start |
 | `cards.list` | `botId?` | `{approvals, questions}`: every pending card |
 | `message.send` | `botId, conversationId, clientMessageId, text, attachments?` | `{message}`: the stored user message. See [Attachments](#attachments) |
@@ -125,12 +128,13 @@ The client adds its own codes: `timeout`, `connection_lost` and `closed`.
 
 | `event` | `data` |
 |---|---|
-| `bot` | `{bot}`, a `bots.list` row. A bot was made or its settings changed. Upsert by id |
+| `bot` | `{bot}`, a `bots.list` row. A bot was made, its settings changed, or it came online or went offline. Upsert by id |
 | `bot.deleted` | `{botId}` |
 | `message` | `{message, notify}`. A message's complete current state: new, finished streaming, or edited later. Upsert by id. It replaces any draft with that id. `notify`: see [Notifications](#notifications) |
 | `message.delta` | `{botId, conversationId, messageId, offset, append}`. Streaming progress, applied as `text = text.slice(0, offset) + append` (`applyDelta`). An unknown `messageId` starts a draft |
 | `message.deleted` | `{botId, conversationId, messageId}` |
-| `conversation` | `{conversation}`. Created or changed. Upsert by id |
+| `conversation` | `{conversation}`. Created or changed, including its `lastMessage`. Upsert by id. A client keeps a bot's `lastMessage` and `updatedAt` current from these |
+| `conversation.deleted` | `{botId, conversationId}`. Drop it and its messages |
 | `activity` | `{botId, conversationId, state: "idle"\|"working", status}`. The latest one wins |
 | `approval.requested` / `approval.resolved` | `{approval}` / `{…, approvalId, outcome}` |
 | `question.requested` / `question.resolved` | `{question}` / `{…, questionId, outcome}` |
@@ -190,6 +194,10 @@ A bot sends a file as its own message: the file is its one attachment, and `text
 
 `model.set` sends Hermes `/model <model> --provider <provider> --session`, so the switch applies to that conversation alone and never to the bot's config. It returns at once. Hermes's reply (the switch, or why it was refused, for example mid-turn) arrives as a `system` message, then a `model` event carries the conversation's model to every device. `model` and `provider` are single words and can't start with `-`.
 
+## Commands
+
+`conversation.reset` and `conversation.compact` send Hermes `/new` and `/compress` in that conversation, as `model.set` sends `/model`. They return at once. Hermes's reply arrives as a `system` message, including its refusal mid-turn. A reset keeps the conversation and its history on the devices; only the bot's context starts over.
+
 ## Cards
 
 **Approval** (Hermes exec approval). `id` is Hermes's `request_id`. `options` are Hermes's `(label, choice, style)` rows, in order. Every request starts as Deny-only, so a card may offer only `deny`. `approval.respond` with a choice not in `options` is a `bad_request`. `outcome` values:
@@ -219,7 +227,7 @@ The gateway stores one ordered list of rules for every device. Each rule is `{bo
 - `sound`: a sound name the device resolves to audio, or null.
 - `desktop`: show an OS notification. `badge`: count toward the app badge.
 
-The gateway evaluates the rules once per bot message, when it first arrives whole: the `message` event that ends its draft, or its first one if it never streamed. The first matching rule's `{sound, desktop, badge}` is that event's `notify`. No match means silent: `notify: null`. Every other `message` event, user messages and `system` notices carry null too. Approvals and questions never notify. A device stays quiet when it is showing that conversation in a focused window.
+The gateway evaluates the rules once per bot message, when it first arrives whole: the `message` event that ends its draft, or its first one if it never streamed. A chat turn's reply is evaluated when the turn ends, in a `message` event that repeats it (or ends its draft, if it is still streaming then). A turn's work never notifies. The first matching rule's `{sound, desktop, badge}` is that event's `notify`. No match means silent: `notify: null`. Every other `message` event, user messages and `system` notices carry null too. Approvals and questions never notify. A device stays quiet when it is showing that conversation in a focused window.
 
 ## Presence and push
 
@@ -238,7 +246,9 @@ A push's payload (`PushPayload`), encrypted to the subscription, is `{title, bod
 
 ## Unread
 
-`unreadCount` counts messages with role `assistant` or `system` after `lastReadMessageId`. A bot's `unreadCount` is the sum over its conversations. `read.mark` marks everything up to and including `messageId` as read and pushes `unread` to every device. A new bot message pushes `unread` too.
+`unreadCount` counts the bot's replies after `lastReadMessageId`: `assistant` messages that aren't a turn's work (`Message.work`). While a chat turn runs, every message it sends (tool progress, interim text, the reply as it streams) is work. When the turn ends, its reply (the last message it streamed, else its last message) counts and arrives again in a `message` event with `work: false`; the rest stay work. Hermes may post tool progress after the reply starts, so a client folds a turn by `work`, not by order. A file the bot sends is never work. `system` notices never count: they answer something the owner just did. `cron` and `proactive` messages count when they arrive. A conversation's `lastMessage` skips work too.
+
+A bot's `unreadCount` is the sum over its conversations. `read.mark` marks everything up to and including `messageId` as read and pushes `unread` to every device. A reply that counts pushes `unread` too.
 
 ## Versioning and extension
 

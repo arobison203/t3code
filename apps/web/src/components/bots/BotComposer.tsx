@@ -9,6 +9,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useRef, useState, type DragEvent, type ReactNode } from "react";
 
+import { useBotDraftStore } from "~/bots/botDraftStore";
 import type { ShownQuestion } from "~/bots/botsModel";
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn, randomUUID } from "~/lib/utils";
@@ -58,7 +59,10 @@ export function BotComposer({
   onSend,
   onAnswer,
   onInterrupt,
+  draftKey,
 }: {
+  /** Where the unsent text is kept across remounts, such as switching conversations. */
+  draftKey: string;
   placeholder: string;
   /** Set while the composer can't send, with why. */
   disabledReason: string | null;
@@ -74,7 +78,14 @@ export function BotComposer({
   const gt = useGT();
   const editorRef = useRef<ComposerPromptEditorHandle>(null);
   const richText = useClientSettings((settings) => settings.composerRichTextEnabled);
-  const [draft, setDraft] = useState({ value: "", cursor: 0 });
+  const [draft, setLocalDraft] = useState(() => {
+    const value = useBotDraftStore.getState().drafts[draftKey] ?? "";
+    return { value, cursor: value.length };
+  });
+  const setDraft = (next: { value: string; cursor: number }) => {
+    setLocalDraft(next);
+    useBotDraftStore.getState().setDraft(draftKey, next.value);
+  };
   const [answers, setAnswers] = useState<Record<string, PendingUserInputDraftAnswer>>({});
   const [answering, setAnswering] = useState<string | null>(null);
   const [staged, setStaged] = useState<ReadonlyArray<StagedFile>>([]);
@@ -151,7 +162,10 @@ export function BotComposer({
         for (const entry of sent) if (entry.url) URL.revokeObjectURL(entry.url);
       },
       () => {
-        setDraft((current) => (current.value ? current : { value: text, cursor: text.length }));
+        // The kept draft is what the editor shows; text typed since stays.
+        if (!useBotDraftStore.getState().drafts[draftKey]) {
+          setDraft({ value: text, cursor: text.length });
+        }
         setStaged((current) => [...sent, ...current]);
       },
     );

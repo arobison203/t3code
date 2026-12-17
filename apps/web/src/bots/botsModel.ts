@@ -122,10 +122,10 @@ export function upsertBot(snapshot: BotsSnapshot, bot: Bot): BotsSnapshot {
   return snapshot.bots ? { ...snapshot, bots: upsertById(snapshot.bots, bot) } : snapshot;
 }
 
-/** The list entry for a `bot.*` result, keeping the unread count the list has. */
+/** The list entry for a `bot.*` result, keeping what the list has: unread, presence, preview. */
 export function botFromDetail(snapshot: BotsSnapshot, detail: BotDetail): Bot {
-  const unreadCount = snapshot.bots?.find((bot) => bot.id === detail.id)?.unreadCount ?? 0;
-  return { id: detail.id, name: detail.name, avatar: detail.avatar, unreadCount };
+  const listed = snapshot.bots?.find((bot) => bot.id === detail.id);
+  return { unreadCount: 0, ...listed, id: detail.id, name: detail.name, avatar: detail.avatar };
 }
 
 /** Drops a deleted bot and everything kept for its conversations. */
@@ -150,6 +150,63 @@ export function withoutBot(snapshot: BotsSnapshot, botId: string): BotsSnapshot 
     ),
   };
 }
+
+/** Drops a deleted conversation and everything kept for it. */
+export function withoutConversation(snapshot: BotsSnapshot, ref: ConversationRef): BotsSnapshot {
+  const key = conversationKey(ref);
+  const drop = <T>(byKey: Readonly<Record<string, T>>) => {
+    const { [key]: _dropped, ...rest } = byKey;
+    return rest;
+  };
+  const list = snapshot.conversations[ref.botId];
+  const { [historyLoad(ref)]: _error, ...loadErrors } = snapshot.loadErrors;
+  return {
+    ...snapshot,
+    conversations: list
+      ? {
+          ...snapshot.conversations,
+          [ref.botId]: list.filter((c) => c.id !== ref.conversationId),
+        }
+      : snapshot.conversations,
+    views: drop(snapshot.views),
+    approvals: drop(snapshot.approvals),
+    questions: drop(snapshot.questions),
+    activity: drop(snapshot.activity),
+    models: drop(snapshot.models),
+    loadErrors,
+  };
+}
+
+type Previewed = { readonly lastMessage?: Message | null; readonly updatedAt?: string | null };
+
+/** The preview moves only forward, or for the same message (a finished stream, an edit). */
+function withLatest<T extends Previewed>(
+  entry: T,
+  lastMessage: Message | null,
+  updatedAt: string,
+): T {
+  const current = entry.updatedAt ?? "";
+  const same = lastMessage !== null && entry.lastMessage?.id === lastMessage.id;
+  if (!same && current > updatedAt) return entry;
+  return { ...entry, lastMessage, updatedAt: current > updatedAt ? current : updatedAt };
+}
+
+function withBotLatest(
+  snapshot: BotsSnapshot,
+  botId: string,
+  lastMessage: Message | null,
+  updatedAt: string,
+): BotsSnapshot {
+  if (!snapshot.bots) return snapshot;
+  return {
+    ...snapshot,
+    bots: snapshot.bots.map((bot) =>
+      bot.id === botId ? withLatest(bot, lastMessage, updatedAt) : bot,
+    ),
+  };
+}
+
+const newestFirst = (a: Conversation, b: Conversation) => b.updatedAt.localeCompare(a.updatedAt);
 
 /** Seeds activity from conversations, for a turn that started before this window connected. */
 export function activityFrom(
@@ -251,6 +308,7 @@ export function applyEvent(snapshot: BotsSnapshot, frame: EventFrame): BotsSnaps
   switch (frame.event) {
     case "message": {
       const { message } = frame.data;
+      // Previews follow `conversation` events: the gateway's lastMessage skips a turn's work.
       return updateOpenView(snapshot, message, (messages) =>
         upsertMessage(messages, { ...message, status: "final" }),
       );
@@ -283,20 +341,23 @@ export function applyEvent(snapshot: BotsSnapshot, frame: EventFrame): BotsSnaps
       );
     case "conversation": {
       const { conversation } = frame.data;
-      const activity = activityFrom(snapshot.activity, [conversation]);
-      const list = snapshot.conversations[conversation.botId];
-      if (!list) return { ...snapshot, activity };
+      const { botId, lastMessage, updatedAt } = conversation;
+      const next = {
+        ...withBotLatest(snapshot, botId, lastMessage, updatedAt),
+        activity: activityFrom(snapshot.activity, [conversation]),
+      };
+      const list = next.conversations[botId];
+      if (!list) return next;
       return {
-        ...snapshot,
-        activity,
+        ...next,
         conversations: {
-          ...snapshot.conversations,
-          [conversation.botId]: upsertById(list, conversation).toSorted((a, b) =>
-            b.updatedAt.localeCompare(a.updatedAt),
-          ),
+          ...next.conversations,
+          [botId]: upsertById(list, conversation).toSorted(newestFirst),
         },
       };
     }
+    case "conversation.deleted":
+      return withoutConversation(snapshot, frame.data);
     case "activity": {
       const key = conversationKey(frame.data);
       const { state, status } = frame.data;

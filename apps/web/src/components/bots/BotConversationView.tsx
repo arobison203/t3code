@@ -20,6 +20,7 @@ import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { MessagesTimeline } from "../chat/MessagesTimeline";
 import { ScrollToEndButton } from "../chat/TimelineOverlays";
+import { AssistantAuthorCtx } from "../chat/timelineRowContext";
 import { useTimelineFollow } from "../chat/useTimelineFollow";
 import { InlineButton } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -133,6 +134,7 @@ export function BotConversationView({ botId, conversationId }: ConversationRef) 
   const pendingQuestion = questions.find((card) => card.outcome === null);
   const working = activity?.state === "working";
   const awaiting = pendingApprovals.length > 0 ? "approval" : pendingQuestion ? "input" : null;
+  const author = { name: botName };
   const threadKey = `bot-${botId}-${conversationId}`.replaceAll(":", "-");
   const listRef = useRef<LegendListRef | null>(null);
   const [composerInset, setComposerInset] = useState(0);
@@ -204,60 +206,62 @@ export function BotConversationView({ botId, conversationId }: ConversationRef) 
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="relative flex min-h-0 flex-1 flex-col bg-background">
         <SideThreadsOpenContext value={false}>
-          <MessagesTimeline
-            listRef={listRef}
-            timelineEntries={entries}
-            pendingApprovals={pendingApprovals}
-            canOperateThread={connected}
-            onRespondToApproval={async (requestId, decision) => {
-              const choice = approvalChoiceFor(decision);
-              if (!choice || !store) return;
-              await store
-                .respondToApproval(ref, requestId, choice)
-                .catch(report(gt`Could not answer the approval`));
-            }}
-            isWorking={working}
-            awaitingUser={awaiting}
-            activeTurnStartedAt={activity?.since ?? null}
-            providerStartingLabel={working ? (activity.status ?? null) : null}
-            latestRun={null}
-            turnDiffSummaries={NO_TURN_DIFFS}
-            runs={NO_RUNS}
-            routeThreadKey={threadKey}
-            onOpenThread={ignore}
-            supportsConversationRollback={false}
-            onRevertToTurnCount={ignore}
-            isRevertingCheckpoint={false}
-            onImageExpand={setExpandedImage}
-            onFileOpen={download}
-            onFileDownload={download}
-            activeThreadEnvironmentId={BOTS_ENVIRONMENT_ID}
-            markdownCwd={undefined}
-            resolvedTheme={resolvedTheme}
-            timestampFormat="locale"
-            workspaceRoot={undefined}
-            anchorMessageId={null}
-            onAnchorReady={ignore}
-            onAnchorSizeChanged={ignore}
-            contentInsetEndAdjustment={composerInset}
-            emptyPlaceholderInset={composerInset}
-            hideEmptyPlaceholder={!isNew}
-            liveFollowEnabled={follow.timelineLiveFollowEnabled}
-            onIsAtEndChange={follow.onIsAtEndChangeStable}
-            onViewportAttach={follow.attachTimelineViewport}
-            onFooterGrow={follow.onTimelineFooterGrowStable}
-            footer={footer}
-            historyControls={
-              view?.olderCursor
-                ? {
-                    hasMoreHistory: true,
-                    loading: view.loading === "older",
-                    error: null,
-                    onLoadEarlier: () => void store?.loadOlder(ref),
-                  }
-                : undefined
-            }
-          />
+          <AssistantAuthorCtx value={author}>
+            <MessagesTimeline
+              listRef={listRef}
+              timelineEntries={entries}
+              pendingApprovals={pendingApprovals}
+              canOperateThread={connected}
+              onRespondToApproval={async (requestId, decision) => {
+                const choice = approvalChoiceFor(decision);
+                if (!choice || !store) return;
+                await store
+                  .respondToApproval(ref, requestId, choice)
+                  .catch(report(gt`Could not answer the approval`));
+              }}
+              isWorking={working}
+              awaitingUser={awaiting}
+              activeTurnStartedAt={activity?.since ?? null}
+              providerStartingLabel={working ? (activity.status ?? null) : null}
+              latestRun={null}
+              turnDiffSummaries={NO_TURN_DIFFS}
+              runs={NO_RUNS}
+              routeThreadKey={threadKey}
+              onOpenThread={ignore}
+              supportsConversationRollback={false}
+              onRevertToTurnCount={ignore}
+              isRevertingCheckpoint={false}
+              onImageExpand={setExpandedImage}
+              onFileOpen={download}
+              onFileDownload={download}
+              activeThreadEnvironmentId={BOTS_ENVIRONMENT_ID}
+              markdownCwd={undefined}
+              resolvedTheme={resolvedTheme}
+              timestampFormat="locale"
+              workspaceRoot={undefined}
+              anchorMessageId={null}
+              onAnchorReady={ignore}
+              onAnchorSizeChanged={ignore}
+              contentInsetEndAdjustment={composerInset}
+              emptyPlaceholderInset={composerInset}
+              hideEmptyPlaceholder={!isNew}
+              liveFollowEnabled={follow.timelineLiveFollowEnabled}
+              onIsAtEndChange={follow.onIsAtEndChangeStable}
+              onViewportAttach={follow.attachTimelineViewport}
+              onFooterGrow={follow.onTimelineFooterGrowStable}
+              footer={footer}
+              historyControls={
+                view?.olderCursor
+                  ? {
+                      hasMoreHistory: true,
+                      loading: view.loading === "older",
+                      error: null,
+                      onLoadEarlier: () => void store?.loadOlder(ref),
+                    }
+                  : undefined
+              }
+            />
+          </AssistantAuthorCtx>
         </SideThreadsOpenContext>
         {follow.showScrollToBottom ? (
           <ScrollToEndButton
@@ -289,6 +293,7 @@ export function BotConversationView({ botId, conversationId }: ConversationRef) 
           >
             <BotComposer
               key={key}
+              draftKey={key}
               placeholder={gt`Message ${{ botName }}`}
               disabledReason={
                 !connected || !store

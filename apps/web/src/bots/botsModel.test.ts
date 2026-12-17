@@ -1,4 +1,4 @@
-import type { Bot, Conversation, EventFrame } from "@garage/protocol";
+import type { Bot, Conversation, EventFrame, Message } from "@garage/protocol";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -107,5 +107,84 @@ describe("botIdFromName", () => {
   ])("%s -> %s", (name, id) => {
     expect(botIdFromName(name)).toBe(id);
     if (id) expect(isBotId(id)).toBe(true);
+  });
+});
+
+describe("conversation previews", () => {
+  const at = (minute: number) => `2026-12-15T00:${String(minute).padStart(2, "0")}:00.000Z`;
+  const message = (conversationId: string, id: string, text: string, minute: number): Message => ({
+    id,
+    botId: "hal",
+    conversationId,
+    role: "assistant",
+    source: "chat",
+    text,
+    attachments: [],
+    createdAt: at(minute),
+  });
+  const snapshot: BotsSnapshot = {
+    ...EMPTY_BOTS_SNAPSHOT,
+    bots: [{ ...bot("hal"), lastMessage: null, updatedAt: at(1) }],
+    conversations: {
+      hal: [
+        { ...conversation("hal", "c1"), updatedAt: at(1) },
+        { ...conversation("hal", "c2"), updatedAt: at(0) },
+      ],
+    },
+  };
+  const send = (s: BotsSnapshot, m: Message) =>
+    applyEvent(s, event({ event: "message", data: { message: m, notify: null } }));
+
+  it("leaves previews to conversation events, so a turn's tool progress never shows", () => {
+    const progress = send(snapshot, message("c2", "m1", "💻 terminal", 2));
+    expect(progress.conversations.hal?.map((c) => c.id)).toEqual(["c1", "c2"]);
+    expect(progress.bots?.[0]?.lastMessage).toBeNull();
+    const reply = {
+      ...conversation("hal", "c2"),
+      updatedAt: at(2),
+      lastMessage: message("c2", "m2", "Done.", 2),
+    };
+    const ended = applyEvent(
+      progress,
+      event({ event: "conversation", data: { conversation: reply } }),
+    );
+    expect(ended.conversations.hal?.[0]?.lastMessage?.text).toBe("Done.");
+    expect(ended.bots?.[0]?.lastMessage?.text).toBe("Done.");
+  });
+
+  it("moves the bot's preview with conversation events, and only forward", () => {
+    const newer = {
+      ...conversation("hal", "c2"),
+      updatedAt: at(3),
+      lastMessage: message("c2", "m3", "newest", 3),
+    };
+    const next = applyEvent(
+      snapshot,
+      event({ event: "conversation", data: { conversation: newer } }),
+    );
+    expect(next.bots?.[0]?.lastMessage?.id).toBe("m3");
+    const stale = { ...conversation("hal", "c1"), updatedAt: at(2), lastMessage: null };
+    const after = applyEvent(next, event({ event: "conversation", data: { conversation: stale } }));
+    expect(after.bots?.[0]?.lastMessage?.id).toBe("m3");
+    expect(after.conversations.hal?.map((c) => c.id)).toEqual(["c2", "c1"]);
+  });
+
+  it("drops a deleted conversation with everything kept for it, and only that one", () => {
+    const gone = { botId: "hal", conversationId: "c1" };
+    const kept = { botId: "hal", conversationId: "c2" };
+    const card = { outcome: null } as never;
+    const withState: BotsSnapshot = {
+      ...snapshot,
+      views: { [conversationKey(gone)]: EMPTY_VIEW, [conversationKey(kept)]: EMPTY_VIEW },
+      approvals: { [conversationKey(gone)]: [card] },
+      activity: { [conversationKey(gone)]: { state: "idle", status: null, since: null } },
+      loadErrors: { [historyLoad(gone)]: "x", [historyLoad(kept)]: "x" },
+    };
+    const next = applyEvent(withState, event({ event: "conversation.deleted", data: gone }));
+    expect(next.conversations.hal?.map((c) => c.id)).toEqual(["c2"]);
+    expect(Object.keys(next.views)).toEqual([conversationKey(kept)]);
+    expect(next.approvals).toEqual({});
+    expect(next.activity).toEqual({});
+    expect(Object.keys(next.loadErrors)).toEqual([historyLoad(kept)]);
   });
 });

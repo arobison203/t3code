@@ -127,6 +127,12 @@ export const TimelineRowCtx = createContext<TimelineRowSharedState>(null!);
 
 export const TimelineRowActivityCtx = createContext<TimelineRowActivityState>(null!);
 
+/**
+ * Who writes the assistant rows when it isn't T3 Code, such as a bot. Its text keeps single line
+ * breaks: a bot's tool progress lines aren't written for Markdown's paragraph folding.
+ */
+export const AssistantAuthorCtx = createContext<{ readonly name: string } | null>(null);
+
 export interface WorkGroupViewState {
   scrollPositions: Map<string, WorkGroupScrollAnchor>;
   expandedEntries: Set<string>;

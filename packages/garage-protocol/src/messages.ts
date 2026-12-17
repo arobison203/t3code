@@ -16,6 +16,15 @@ export interface Bot {
   unreadCount: number;
   /** The Hermes profile's avatar as a data URL (PNG, JPEG or WebP), or null. */
   avatar: string | null;
+  /**
+   * Whether the bot's profile is running in Hermes. A `bot` event says when it
+   * changes. Absent from an older gateway.
+   */
+  online?: boolean;
+  /** Its most recently updated conversation's `lastMessage`, for list previews. Absent from an older gateway. */
+  lastMessage?: Message | null;
+  /** Its most recently updated conversation's `updatedAt`, or null with none. Absent from an older gateway. */
+  updatedAt?: Timestamp | null;
 }
 
 /** `^[a-z][a-z0-9-]{0,31}$`: what `bot.create` takes as an `id`. */
@@ -83,10 +92,20 @@ export interface Conversation {
   id: string;
   botId: string;
   title: string;
+  /** The bot's home conversation: where scheduled results go. It can't be deleted. Absent from an older gateway. */
+  home?: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;
-  /** Last message in the conversation, for list previews. */
+  /**
+   * The newest message that isn't a turn's work (see `unreadCount`), for list
+   * previews. A `conversation` event carries it whenever it changes.
+   */
   lastMessage: Message | null;
+  /**
+   * The bot's replies after `lastReadMessageId`. A chat turn's messages are its
+   * work until it ends; then its last one is the reply and counts. Work and
+   * `system` notices never count.
+   */
   unreadCount: number;
   lastReadMessageId: string | null;
   activity: ActivityState;
@@ -145,6 +164,13 @@ export interface Message {
   clientMessageId?: string;
   /** Set when `source` is "cron". */
   job?: CronJobRef;
+  /**
+   * A chat turn's work (tool progress, interim text), not its reply. Every
+   * message a turn sends is work until the turn ends; then its reply arrives
+   * again with `work: false`. Hermes may post progress after the reply starts,
+   * so order alone doesn't say which is the reply. Absent from an older gateway.
+   */
+  work?: boolean;
 }
 
 /** A conversation's or a bot's model. Hermes reports "openrouter" when no provider is configured. */
@@ -309,6 +335,18 @@ export interface Ops {
     params: { botId: string; title?: string };
     result: { conversation: Conversation };
   };
+  /**
+   * Delete a conversation and its messages for good. `forbidden` for the bot's
+   * home conversation; `conflict` while the bot works in it or a card waits.
+   */
+  "conversation.delete": { params: { botId: string; conversationId: string }; result: Record<string, never> };
+  /**
+   * Hermes's `/new`: the conversation's next turn starts from a fresh session.
+   * Hermes's reply arrives as a `system` message, as does a refusal mid-turn.
+   */
+  "conversation.reset": { params: { botId: string; conversationId: string }; result: Record<string, never> };
+  /** Hermes's `/compress`: summarize the conversation's context. Replies as `conversation.reset` does. */
+  "conversation.compact": { params: { botId: string; conversationId: string }; result: Record<string, never> };
   "history.get": {
     params: { botId: string; conversationId: string; before?: string; limit?: number };
     /** Oldest first. `nextCursor` pages further back; null at the start. */
@@ -405,6 +443,9 @@ const opNames: Record<Op, true> = {
   "bot.delete": true,
   "conversations.list": true,
   "conversations.create": true,
+  "conversation.delete": true,
+  "conversation.reset": true,
+  "conversation.compact": true,
   "history.get": true,
   "cards.list": true,
   "message.send": true,
@@ -452,7 +493,7 @@ export type ResponseFrame =
 // ── Events (server → client) ───────────────────────────────────────────────
 
 export interface Events {
-  /** A bot was made or its settings changed. Upsert by `bot.id`. */
+  /** A bot was made, its settings changed, or it came online or went offline. Upsert by `bot.id`. */
   bot: { bot: Bot };
   /** A bot was deleted. Drop it and its conversations. */
   "bot.deleted": { botId: string };
@@ -478,6 +519,8 @@ export interface Events {
   "message.deleted": { botId: string; conversationId: string; messageId: string };
   /** Conversation created or changed (title, updatedAt, lastMessage). Upsert by id. */
   conversation: { conversation: Conversation };
+  /** A conversation was deleted. Drop it and its messages. */
+  "conversation.deleted": { botId: string; conversationId: string };
   /** The bot started or finished work in a conversation. `status` is Hermes's live status line. */
   activity: {
     botId: string;
@@ -523,6 +566,7 @@ const eventNames: Record<EventName, true> = {
   "message.delta": true,
   "message.deleted": true,
   conversation: true,
+  "conversation.deleted": true,
   activity: true,
   "approval.requested": true,
   "approval.resolved": true,

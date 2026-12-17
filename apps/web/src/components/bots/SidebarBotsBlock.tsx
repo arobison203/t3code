@@ -26,7 +26,7 @@ import { markdownPlainText } from "../chat/timelineMinimapItems";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
-import { BotAvatar } from "./BotAvatar";
+import { BotPresenceAvatar } from "./BotAvatar";
 import { BotSettingsDialog } from "./BotSettingsDialog";
 import { BotsConnectionDialog } from "./BotsConnectionDialog";
 import { BotsSettingsMenu } from "./BotsSettingsMenu";
@@ -166,7 +166,8 @@ function BotRow({ store, bot }: { store: BotsStore; bot: Bot }) {
     );
   };
   const isActive = params.botId === bot.id;
-  const unread = bot.unreadCount;
+  // The gateway counts a reply once its turn ends; the count stays hidden while one runs.
+  const unread = status === "working" ? 0 : bot.unreadCount;
   const shown =
     status === "working"
       ? {
@@ -187,7 +188,9 @@ function BotRow({ store, bot }: { store: BotsStore; bot: Bot }) {
               className: "text-indigo-600 dark:text-indigo-300",
             }
           : null;
-  const last = latest?.lastMessage;
+  // Before its conversations load, the bot carries its newest preview.
+  const last = latest ? latest.lastMessage : bot.lastMessage;
+  const updatedAt = latest ? latest.updatedAt : bot.updatedAt;
   const lastText = last ? markdownPlainText(last.text.slice(0, 300)) : "";
   const preview = last?.role === "user" ? gt`You: ${{ text: lastText }}` : lastText;
   const openLatest = () =>
@@ -203,6 +206,7 @@ function BotRow({ store, bot }: { store: BotsStore; bot: Bot }) {
   };
   const labels = [
     bot.name,
+    bot.online === false ? gt`Offline` : null,
     muted ? gt`Muted` : null,
     shown?.label,
     unread > 0 ? gt`${{ count: unread }} unread` : null,
@@ -225,7 +229,7 @@ function BotRow({ store, bot }: { store: BotsStore; bot: Bot }) {
         onClick={openLatest}
         onKeyDown={handleKeyDown}
       >
-        <BotAvatar bot={bot} className="size-8 text-sm" />
+        <BotPresenceAvatar bot={bot} className="size-8 text-sm" dotClassName="ring-sidebar" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex h-5 min-w-0 items-center gap-1.5">
             <span className="flex min-w-0 flex-1 items-center gap-1">
@@ -243,8 +247,8 @@ function BotRow({ store, bot }: { store: BotsStore; bot: Bot }) {
                     <shown.Icon aria-hidden className="size-3.5 shrink-0" />
                     {shown.label}
                   </span>
-                ) : latest ? (
-                  <CompactTime timestamp={latest.updatedAt} />
+                ) : updatedAt ? (
+                  <CompactTime timestamp={updatedAt} />
                 ) : null}
               </span>
               <span className="absolute inset-y-0 right-0 flex items-center opacity-0 has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:opacity-100">
