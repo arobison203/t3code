@@ -292,6 +292,7 @@ import {
   useDraftTerminalLabels,
   useSidebarDrafts,
 } from "./sidebar/SidebarDraftBlock";
+import { HomelabStrip } from "./bots/HomelabStrip";
 import { SidebarBotsBlock } from "./bots/SidebarBotsBlock";
 import {
   SidebarProjectFolderHeader,
@@ -3505,6 +3506,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
+      <HomelabStrip />
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"

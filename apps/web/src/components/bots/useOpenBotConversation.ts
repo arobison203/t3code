@@ -12,12 +12,12 @@ export function useOpenBotConversation() {
   };
 }
 
-/** The Paddock feed of lab alerts. */
-export function useOpenAlertFeed() {
+/** The Homelab page, or one alert's card on it. */
+export function useOpenHomelab() {
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
-  return () => {
+  return (alertId?: string) => {
     if (isMobile) setOpenMobile(false);
-    void navigate({ to: "/bots/alerts" });
+    void navigate({ to: "/homelab", search: alertId ? { alert: alertId } : {} });
   };
 }

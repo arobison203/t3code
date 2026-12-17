@@ -1,7 +1,14 @@
 import { ruleFor, sortAlerts, type Alert, type AlertRule } from "@garage/protocol";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { BellOffIcon, BellPlusIcon, BotIcon, ChevronRightIcon, SirenIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  BellOffIcon,
+  BellPlusIcon,
+  ChevronRightIcon,
+  ListOrderedIcon,
+  ServerIcon,
+} from "lucide-react";
+import { useSearch } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
 
 import { setAlertFeedShown } from "~/bots/alertsNotifications";
 import { useBotsConnectionSettings } from "~/bots/botsSettings";
@@ -23,15 +30,16 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { AlertRuleDialog } from "./AlertRules";
-import { BotsSettingsMenu } from "./BotsSettingsMenu";
+import { AlertRuleDialog, AlertRulesDialog } from "./AlertRules";
 import { PaddockDot } from "./PaddockDot";
 
-/** paddock's lab alerts, open first. Each card can start a rule that rings for it, or stops it. */
-export function AlertFeedPage() {
+/** Homelab alerting: what paddock reports, open first. Each card can start a rule that rings for it, or stops it. */
+export function HomelabPage() {
   const gt = useGT();
   const [settings] = useBotsConnectionSettings();
   const store = useBotsStore();
+  const available = useBotsSnapshot(store, (s) => s.alertsAvailable);
+  const [rulesOpen, setRulesOpen] = useState(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the notifier the feed is on screen, so a new card needs no OS notification while focused
   useEffect(() => {
@@ -41,24 +49,29 @@ export function AlertFeedPage() {
 
   return (
     <SidebarInset
-      {...workspaceAreaProps("conversation", 1, gt`Paddock alerts`)}
+      {...workspaceAreaProps("conversation", 1, gt`Homelab`)}
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <WorkspacePageHeader electron={isElectron} className="relative bg-background">
-          <WorkspaceBreadcrumb ariaLabel={gt`Paddock breadcrumb`} className="flex-1">
+          <WorkspaceBreadcrumb ariaLabel={gt`Homelab breadcrumb`} className="flex-1">
             <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
               <span className="inline-flex min-w-0 max-w-full items-center gap-1">
                 {store ? <PaddockDot store={store} /> : null}
                 <h2 className="min-w-0">
                   <WorkspaceBreadcrumbText>
-                    <T>Paddock</T>
+                    <T>Homelab</T>
                   </WorkspaceBreadcrumbText>
                 </h2>
               </span>
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
-          <BotsSettingsMenu variant="ghost" />
+          {available ? (
+            <Button variant="ghost" size="sm" onClick={() => setRulesOpen(true)}>
+              <ListOrderedIcon />
+              <T>Alert rules</T>
+            </Button>
+          ) : null}
           <div
             className="flex items-center [-webkit-app-region:no-drag]"
             data-workspace-titlebar-controls
@@ -88,20 +101,27 @@ export function AlertFeedPage() {
           ) : (
             <div className="flex h-full items-center justify-center px-5">
               <PageEmptyState
-                icon={<BotIcon />}
-                title={<T>Connect your bots</T>}
-                description={<T>Enter the gateway address and this device's token first.</T>}
+                icon={<ServerIcon />}
+                title={<T>Connect to garage</T>}
+                description={
+                  <T>
+                    Alerts come through garage. Enter its address and this device's token in Bots,
+                    Connection.
+                  </T>
+                }
               />
             </div>
           )}
         </div>
       </div>
+      <AlertRulesDialog open={rulesOpen} onOpenChange={setRulesOpen} />
     </SidebarInset>
   );
 }
 
 function AlertFeed({ store }: { store: BotsStore }) {
   const gt = useGT();
+  const focused = useSearch({ from: "/_chat/homelab" }).alert;
   const connected = useBotsSnapshot(store, (s) => s.connection.status === "open");
   const available = useBotsSnapshot(store, (s) => s.alertsAvailable);
   const alerts = useBotsSnapshot(store, (s) => s.alerts);
@@ -117,7 +137,7 @@ function AlertFeed({ store }: { store: BotsStore }) {
           toastManager.add({
             type: "success",
             title: gt`This alert won't ring again`,
-            description: gt`A silent rule for it is first in Lab alerts, under Notifications.`,
+            description: gt`A silent rule for it is first in Alert rules.`,
           }),
         (error: unknown) =>
           toastManager.add({
@@ -132,8 +152,8 @@ function AlertFeed({ store }: { store: BotsStore }) {
     return (
       <div className="flex h-full items-center justify-center px-5">
         <PageEmptyState
-          icon={<SirenIcon />}
-          title={<T>No lab alerts here</T>}
+          icon={<ServerIcon />}
+          title={<T>No homelab alerts here</T>}
           description={<T>This gateway doesn't relay paddock's alerts yet.</T>}
         />
       </div>
@@ -156,7 +176,7 @@ function AlertFeed({ store }: { store: BotsStore }) {
     return (
       <div className="flex h-full items-center justify-center px-5">
         <PageEmptyState
-          icon={<SirenIcon />}
+          icon={<ServerIcon />}
           title={<T>No alerts</T>}
           description={<T>paddock hasn't reported a problem.</T>}
         />
@@ -170,6 +190,7 @@ function AlertFeed({ store }: { store: BotsStore }) {
           <li key={alert.id}>
             <AlertCard
               alert={alert}
+              focused={alert.id === focused}
               actionsDisabled={!connected || !rulesLoaded}
               onRingFor={() =>
                 setRingFor(ruleFor(alert, { sound: "Klaxon", desktop: true, badge: false }))
@@ -186,11 +207,13 @@ function AlertFeed({ store }: { store: BotsStore }) {
 
 function AlertCard({
   alert,
+  focused,
   actionsDisabled,
   onRingFor,
   onStopRinging,
 }: {
   alert: Alert;
+  focused: boolean;
   actionsDisabled: boolean;
   onRingFor: () => void;
   onStopRinging: () => void;
@@ -198,8 +221,18 @@ function AlertCard({
   const resolve = useMessages();
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00.000Z`);
-  const [detailOpen, setDetailOpen] = useState(false);
-  const open = alert.status === "open";
+  // The card a strip row opened shows its detail until toggled.
+  const [detailToggled, setDetailToggled] = useState<boolean | null>(null);
+  const detailOpen = detailToggled ?? focused;
+  const setDetailOpen = setDetailToggled;
+  const card = useRef<HTMLElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a row in the Homelab strip opens this card: scroll the page to it
+  useEffect(() => {
+    if (focused) card.current?.scrollIntoView({ block: "center" });
+  }, [focused]);
+  // An open deploy-ok is a deploy still in progress, not a problem.
+  const deploying = alert.status === "open" && alert.type === "deploy-ok";
+  const open = alert.status === "open" && !deploying;
   const opened = formatRelativeTimeLabel(alert.openedAt, now, resolve);
   const resolved = alert.resolvedAt
     ? formatRelativeTimeLabel(alert.resolvedAt, now, resolve)
@@ -207,9 +240,11 @@ function AlertCard({
 
   return (
     <article
+      ref={card}
       className={cn(
         "flex flex-col gap-2 rounded-lg border bg-card px-3 py-2.5",
         open && "border-destructive/40",
+        focused && "ring-2 ring-ring",
       )}
     >
       <div className="flex min-w-0 items-start gap-2">
@@ -219,7 +254,11 @@ function AlertCard({
             {alert.host} · {alert.subject} · {alert.type}
           </p>
         </div>
-        {open ? (
+        {deploying ? (
+          <Badge variant="info" className="shrink-0">
+            <T context="an alert's status">deploying</T>
+          </Badge>
+        ) : open ? (
           <Badge variant={alert.flaps > 0 ? "warning" : "error"} className="shrink-0">
             {alert.flaps > 0 ? (
               <T>

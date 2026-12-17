@@ -33,8 +33,37 @@ import { NotifyFields, requestDesktopPermissionFor, RuleRowActions } from "./Rul
 
 const NO_NAMES: ReadonlyArray<string> = [];
 
-/** The "Lab alerts" part of the notifications dialog: paddock's alerts, with their own ordered rules. */
-export function AlertRulesSection() {
+/** Homelab alert rules, in their own dialog on the Homelab page. */
+export function AlertRulesDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogPopup className="sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>
+            <T>Alert rules</T>
+          </DialogTitle>
+          <DialogDescription>
+            <T>
+              Rules run top to bottom, and the first match decides. An alert no rule matches stays
+              on the Homelab page without ringing.
+            </T>
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <AlertRulesSection />
+        </DialogPanel>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+function AlertRulesSection() {
   const gt = useGT();
   const store = useBotsStore();
   const available = useBotsSnapshot(store, (s) => s.alertsAvailable);
@@ -66,18 +95,7 @@ export function AlertRulesSection() {
   );
 
   return (
-    <section className="mt-2 flex flex-col gap-3 border-t pt-4">
-      <div className="flex flex-col gap-0.5">
-        <h3 className="font-medium text-sm">
-          <T>Lab alerts</T>
-        </h3>
-        <p className="text-muted-foreground text-xs">
-          <T>
-            Problems paddock reports. These rules run top to bottom too, and the first match
-            decides. An alert no rule matches stays in the feed without ringing.
-          </T>
-        </p>
-      </div>
+    <section className="flex flex-col gap-3">
       {rules === null ? (
         <p className="text-muted-foreground text-sm">
           {loadError ? (
@@ -338,7 +356,7 @@ export function AlertRuleDialog({
             <T>Ring for this alert</T>
           </DialogTitle>
           <DialogDescription>
-            <T>The rule goes first in Lab alerts, so it decides before the others.</T>
+            <T>The rule goes first in Alert rules, so it decides before the others.</T>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>

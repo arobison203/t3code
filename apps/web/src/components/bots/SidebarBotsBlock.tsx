@@ -14,7 +14,6 @@ import {
 } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type KeyboardEvent } from "react";
 
-import { startAlertNotifications } from "~/bots/alertsNotifications";
 import type { BotsSnapshot } from "~/bots/botsModel";
 import { startBotNotifications } from "~/bots/botsNotifications";
 import { useBotsConnectionSettings } from "~/bots/botsSettings";
@@ -31,8 +30,7 @@ import { BotPresenceAvatar } from "./BotAvatar";
 import { BotSettingsDialog } from "./BotSettingsDialog";
 import { BotsConnectionDialog } from "./BotsConnectionDialog";
 import { BotsSettingsMenu } from "./BotsSettingsMenu";
-import { PaddockDot } from "./PaddockDot";
-import { useOpenAlertFeed, useOpenBotConversation } from "./useOpenBotConversation";
+import { useOpenBotConversation } from "./useOpenBotConversation";
 
 /** One row per bot, above the coding threads. */
 export function SidebarBotsBlock() {
@@ -41,13 +39,10 @@ export function SidebarBotsBlock() {
   const openFromNotification = useEffectEvent((botId: string, conversationId: string) =>
     open(botId, conversationId),
   );
-  const openFeed = useOpenAlertFeed();
-  const openFeedFromNotification = useEffectEvent(() => openFeed());
   const store = useBotsStore();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const connection = useBotsSnapshot(store, (s) => s.connection);
   const bots = useBotsSnapshot(store, (s) => s.bots);
-  const alertsAvailable = useBotsSnapshot(store, (s) => s.alertsAvailable);
   const connected = connection.status === "open";
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the gateway for each bot's conversations once per connection
@@ -61,12 +56,6 @@ export function SidebarBotsBlock() {
     return startBotNotifications(store, (ref) =>
       openFromNotification(ref.botId, ref.conversationId),
     );
-  }, [store]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- presents lab alerts that ring and keeps their badge while the sidebar keeps the connection open
-  useEffect(() => {
-    if (!store) return;
-    return startAlertNotifications(store, () => openFeedFromNotification());
   }, [store]);
 
   const dialog = <BotsConnectionDialog open={settingsOpen} onOpenChange={setSettingsOpen} />;
@@ -113,7 +102,6 @@ export function SidebarBotsBlock() {
         <span className="min-w-0 truncate">
           <T>Bots</T>
         </span>
-        {store && alertsAvailable ? <PaddockDot store={store} onClick={openFeed} /> : null}
         <span aria-hidden className="h-px min-w-2 flex-1 bg-sidebar-border/50" />
         {connection.status !== "open" ? (
           <span className="text-2xs">

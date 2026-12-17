@@ -16,7 +16,7 @@ export function setAlertFeedShown(shown: boolean) {
  * "Paddock" with the alert's title. Never the detail. The badge counts open alerts whose rule
  * counts toward it, for as long as they stay open.
  */
-export function startAlertNotifications(store: BotsStore, openFeed: () => void) {
+export function startAlertNotifications(store: BotsStore, openAlert: (alertId: string) => void) {
   const shown = new Set<Notification>();
   const closeShown = () => {
     for (const notification of shown) notification.close();
@@ -44,7 +44,7 @@ export function startAlertNotifications(store: BotsStore, openFeed: () => void) 
         notification.close();
         window.focus();
         void window.desktopBridge?.revealWindow().catch(() => undefined);
-        openFeed();
+        openAlert(alert.id);
       });
     } catch {
       // Some browsers expose Notification but reject desktop presentation.

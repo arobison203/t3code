@@ -1,7 +1,7 @@
 import type { Alert, AlertRule, EventFrame } from "@garage/protocol";
 import { describe, expect, it } from "vite-plus/test";
 
-import { alertBadgeCount, alertRuleSentence, normalizeAlertRule } from "./alertsModel";
+import { alertBadgeCount, alertRuleSentence, homelabRows, normalizeAlertRule } from "./alertsModel";
 import { applyEvent, EMPTY_BOTS_SNAPSHOT, type BotsSnapshot } from "./botsModel";
 
 const alert = (id: string, change: Partial<Alert> = {}): Alert => ({
@@ -115,5 +115,27 @@ describe("normalizeAlertRule", () => {
         badge: false,
       }),
     ).toEqual({ host: "web-*", sound: null, desktop: true, badge: false });
+  });
+});
+
+describe("homelabRows", () => {
+  it("lists open alerts: ringing first, then the rest, then deploys in progress", () => {
+    const rules: AlertRule[] = [{ host: "bots", sound: "Klaxon", desktop: true, badge: false }];
+    const rows = homelabRows(
+      [
+        alert("deploy", { host: "fleet", type: "deploy-ok", openedAt: "2026-12-17T03:00:00.000Z" }),
+        alert("quiet", { host: "memory", openedAt: "2026-12-17T02:00:00.000Z" }),
+        alert("old-ring", { openedAt: "2026-12-17T00:00:00.000Z" }),
+        alert("new-ring", { openedAt: "2026-12-17T01:00:00.000Z" }),
+        alert("done", { status: "resolved" }),
+      ],
+      rules,
+    );
+    expect(rows.map((r) => [r.alert.id, r.tone])).toEqual([
+      ["new-ring", "ring"],
+      ["old-ring", "ring"],
+      ["quiet", "open"],
+      ["deploy", "progress"],
+    ]);
   });
 });

@@ -100,3 +100,28 @@ export function alertRuleSentence(rule: AlertRule, resolve: MessageResolver = m)
   }
   return resolve(msg`Ring when ${{ host }} · ${{ subject }} · ${{ what }}`);
 }
+
+/**
+ * The Homelab strip's rows: open alerts, ringing ones first, then open ones that don't ring, then
+ * deploys still in progress (an open `deploy-ok`). Newest first within each.
+ */
+export type HomelabTone = "ring" | "open" | "progress";
+export function homelabRows(
+  alerts: ReadonlyArray<Alert>,
+  rules: ReadonlyArray<AlertRule>,
+): Array<{ alert: Alert; tone: HomelabTone }> {
+  const rank: Record<HomelabTone, number> = { ring: 0, open: 1, progress: 2 };
+  return alerts
+    .filter((alert) => alert.status === "open")
+    .map((alert) => ({
+      alert,
+      tone: (alert.type === "deploy-ok"
+        ? "progress"
+        : alertRings(rules, alert)
+          ? "ring"
+          : "open") as HomelabTone,
+    }))
+    .sort(
+      (a, b) => rank[a.tone] - rank[b.tone] || b.alert.openedAt.localeCompare(a.alert.openedAt),
+    );
+}

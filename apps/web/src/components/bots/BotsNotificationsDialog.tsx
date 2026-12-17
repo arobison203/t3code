@@ -40,7 +40,6 @@ import {
 import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
-import { AlertRulesSection } from "./AlertRules";
 import { BotAvatar } from "./BotAvatar";
 import { NotifyFields, requestDesktopPermissionFor, RuleRowActions } from "./RuleParts";
 
@@ -199,7 +198,6 @@ function NotificationsPanel({ onDone }: { onDone: () => void }) {
                 <T>Add rule</T>
               </Button>
             ) : null}
-            <AlertRulesSection />
             {customSounds.length > 0 ? (
               <section className="mt-2 flex flex-col gap-1">
                 <h3 className="font-medium text-muted-foreground text-xs">

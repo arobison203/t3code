@@ -1,7 +1,8 @@
-import { alertRings, paddockLight, type PaddockLight } from "@garage/protocol";
+import { paddockLight, type PaddockLight } from "@garage/protocol";
 import { useGT, useMessages } from "gt-react";
 import { useSyncExternalStore } from "react";
 
+import { homelabRows } from "~/bots/alertsModel";
 import { useBotsSnapshot, type BotsStore } from "~/bots/botsStore";
 import { cn } from "~/lib/utils";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
@@ -24,18 +25,18 @@ function usePaddockLight(store: BotsStore | null): { light: PaddockLight; label:
   const alerts = [...(useBotsSnapshot(store, (s) => s.alerts) ?? [])];
   const rules = [...(useBotsSnapshot(store, (s) => s.alertRules) ?? [])];
   const light = paddockLight(paddock, alerts, rules, now);
-  const ringing =
-    light === "red"
-      ? alerts.filter((alert) => alert.status === "open" && alertRings(rules, alert)).length
-      : 0;
+  // The same count as the Homelab strip: open problems, not deploys in progress.
+  const problems = homelabRows(alerts, rules).filter((row) => row.tone !== "progress").length;
   const label =
     light === "green"
-      ? gt`Paddock: all clear`
+      ? problems > 0
+        ? gt`Homelab: ${{ count: problems }} open`
+        : gt`Homelab: all clear`
       : light === "red"
-        ? gt`Paddock: ${{ count: ringing }} open`
+        ? gt`Homelab: ${{ count: problems }} open`
         : paddock?.lastSeenAt
-          ? gt`Paddock: last heard ${{ ago: formatRelativeTimeLabel(paddock.lastSeenAt, now, resolve) }}`
-          : gt`Paddock: never heard`;
+          ? gt`Homelab: paddock last heard ${{ ago: formatRelativeTimeLabel(paddock.lastSeenAt, now, resolve) }}`
+          : gt`Homelab: never heard from paddock`;
   return { light, label };
 }
 
@@ -45,7 +46,7 @@ const LIGHT_CLASSES: Record<PaddockLight, string> = {
   grey: "bg-muted-foreground/50",
 };
 
-/** paddock's status. Not a bot: no avatar, no composer. */
+/** Homelab status, as reported by paddock. */
 export function PaddockDot({
   store,
   onClick,
