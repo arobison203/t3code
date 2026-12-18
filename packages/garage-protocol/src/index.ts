@@ -1,4 +1,5 @@
 export * from "./messages.ts";
+export * from "./alerts.ts";
 export { applyDelta, parseServerFrame } from "./codec.ts";
 export {
   createClient,

@@ -7,6 +7,11 @@ import { playNotificationUrl, unlockNotificationAudio } from "../threadNotificat
 import bongUrl from "./sounds/bong.mp3";
 import chimeUrl from "./sounds/chime.mp3";
 import glassUrl from "./sounds/glass.mp3";
+// Klaxon (lab alerts) is generated: 0.2 s tones alternating 740/580 Hz plus odd harmonics, e.g.
+// ffmpeg -f lavfi -i "aevalsrc='(0.42*sin(2*PI*F*t)+0.14*sin(6*PI*F*t)+0.06*sin(10*PI*F*t))*ENV':d=0.8"
+// -b:a 64k klaxon.mp3, F = if(lt(mod(t,0.4),0.2),740,580), ENV a 10 ms fade in and 20 ms fade out
+// per tone. The gateway's starter alert rules name it.
+import klaxonUrl from "./sounds/klaxon.mp3";
 import pluckUrl from "./sounds/pluck.mp3";
 
 /** Rules store a sound's name; every device resolves names to its own audio. */
@@ -17,6 +22,7 @@ export const BUNDLED_SOUNDS: ReadonlyArray<{ readonly name: string; readonly url
   { name: "Pluck", url: pluckUrl },
   { name: "Chime", url: chimeUrl },
   { name: "Bong", url: bongUrl },
+  { name: "Klaxon", url: klaxonUrl },
 ];
 
 export const MAX_CUSTOM_SOUND_BYTES = 2 * 1024 * 1024;

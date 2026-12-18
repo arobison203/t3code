@@ -11,3 +11,13 @@ export function useOpenBotConversation() {
     void navigate({ to: "/bots/$botId/$conversationId", params: { botId, conversationId } });
   };
 }
+
+/** The Homelab page, or one alert's card on it. */
+export function useOpenHomelab() {
+  const navigate = useNavigate();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  return (alertId?: string) => {
+    if (isMobile) setOpenMobile(false);
+    void navigate({ to: "/homelab", search: alertId ? { alert: alertId } : {} });
+  };
+}

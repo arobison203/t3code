@@ -38,15 +38,15 @@ export function threadNotificationTag(environmentId: EnvironmentId, threadId: Th
 
 let originalFavicon: HTMLLinkElement | undefined;
 let badgeFavicon: HTMLLinkElement | undefined;
-const badgeCounts = { threads: 0, bots: 0 };
+const badgeCounts = { threads: 0, bots: 0, alerts: 0 };
 
-/** Threads and bots each set their own count; the badge shows the sum. */
+/** Threads, bots and lab alerts each set their own count; the badge shows the sum. */
 export function setNotificationBadge(
   sourceCount: number,
   source: keyof typeof badgeCounts = "threads",
 ) {
   badgeCounts[source] = sourceCount;
-  const count = badgeCounts.threads + badgeCounts.bots;
+  const count = badgeCounts.threads + badgeCounts.bots + badgeCounts.alerts;
   const bridge = window.desktopBridge;
   let image: string | null = null;
   if (count > 0 && (!bridge || bridge.getClientPlatform() === "win32")) {

@@ -1,6 +1,8 @@
 import {
   createClient,
   RequestError,
+  type Alert,
+  type AlertRule,
   type ApprovalChoice,
   type Attachment,
   type AttachmentUpload,
@@ -74,6 +76,7 @@ function base64Blob(data: string, mimeType: string): Blob {
 }
 
 export type BotNotification = { readonly message: Message; readonly notify: Notify };
+export type AlertNotification = { readonly alert: Alert; readonly notify: Notify };
 
 function createBotsStore(settings: BotsConnectionSettings) {
   let snapshot = EMPTY_BOTS_SNAPSHOT;
@@ -86,6 +89,7 @@ function createBotsStore(settings: BotsConnectionSettings) {
   // message not shown yet; without this, every count update would send the same read.mark again.
   const markedRead = new Map<string, string>();
   const notifyListeners = new Set<(notification: BotNotification) => void>();
+  const alertNotifyListeners = new Set<(notification: AlertNotification) => void>();
   // Files of sends not yet stored, by clientMessageId, so a retry sends them again.
   const pendingUploads = new Map<string, ReadonlyArray<AttachmentUpload>>();
   const attachmentLoads = new Map<string, Promise<string>>();
@@ -198,6 +202,33 @@ function createBotsStore(settings: BotsConnectionSettings) {
     ]);
   };
 
+  /** Lab alerts, when the gateway has them. */
+  const ensureAlerts = async () => {
+    if (!snapshot.alertsAvailable) return;
+    await Promise.all([
+      once("alerts", async () => {
+        const { alerts, paddock } = await request("alerts.list", {});
+        update((s) => ({ ...s, alerts, paddock }));
+      }),
+      once("alertRules", async () => {
+        const { rules } = await request("alert.rules.get", {});
+        update((s) => ({ ...s, alertRules: rules }));
+      }),
+    ]);
+  };
+
+  const setAlertRules = async (rules: ReadonlyArray<AlertRule>) => {
+    const previous = snapshot.alertRules;
+    update((s) => ({ ...s, alertRules: rules }));
+    try {
+      const result = await request("alert.rules.set", { rules: [...rules] });
+      update((s) => ({ ...s, alertRules: result.rules }));
+    } catch (error) {
+      update((s) => ({ ...s, alertRules: previous }));
+      throw error;
+    }
+  };
+
   const setCurrentModel = (ref: ConversationRef, current: ModelRef) =>
     update((s) => {
       const key = conversationKey(ref);
@@ -269,11 +300,15 @@ function createBotsStore(settings: BotsConnectionSettings) {
       }));
     });
     current.on("ready", (welcome) => {
-      if (client !== current || welcome.resumed) return;
+      if (client !== current) return;
+      const alertsAvailable = welcome.features.includes("alerts");
+      update((s) => (s.alertsAvailable === alertsAvailable ? s : { ...s, alertsAvailable }));
+      if (welcome.resumed) return;
       requested.clear();
       markedRead.clear();
       update(dropTransientState);
       void ensureBots();
+      void ensureAlerts();
     });
     current.on("event", (frame) => {
       if (client !== current) return;
@@ -289,6 +324,10 @@ function createBotsStore(settings: BotsConnectionSettings) {
       if (frame.event === "message" && frame.data.notify) {
         const notification = { message: frame.data.message, notify: frame.data.notify };
         for (const listener of notifyListeners) listener(notification);
+      }
+      if (frame.event === "alert" && frame.data.notify) {
+        const notification = { alert: frame.data.alert, notify: frame.data.notify };
+        for (const listener of alertNotifyListeners) listener(notification);
       }
     });
     current.connect();
@@ -446,6 +485,12 @@ function createBotsStore(settings: BotsConnectionSettings) {
         throw error;
       }
     },
+    setAlertRules,
+    /** "Ring for this…" and "Stop ringing for this": the new rule goes first, so it wins. */
+    addAlertRuleFirst: async (rule: AlertRule) => {
+      if (!snapshot.alertRules) throw new Error("The alert rules haven't loaded yet.");
+      await setAlertRules([rule, ...snapshot.alertRules]);
+    },
     /** An object URL for the attachment's bytes, fetched once per connection. */
     attachmentUrl: (attachmentId: string): Promise<string> => {
       const known = snapshot.attachmentUrls[attachmentId];
@@ -497,6 +542,11 @@ function createBotsStore(settings: BotsConnectionSettings) {
     onNotify: (listener: (notification: BotNotification) => void) => {
       notifyListeners.add(listener);
       return () => void notifyListeners.delete(listener);
+    },
+    /** An alert that rings now: it just opened and a rule matched. */
+    onAlertNotify: (listener: (notification: AlertNotification) => void) => {
+      alertNotifyListeners.add(listener);
+      return () => void alertNotifyListeners.delete(listener);
     },
     /** After a refusal the client stops for good; this starts a new one. */
     reconnect: () => {

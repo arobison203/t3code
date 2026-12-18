@@ -103,6 +103,9 @@ All params and results are objects. Optional params may be omitted.
 | `presence.report` | `idleMs, locked` | `{}`. See [Presence and push](#presence-and-push) |
 | `push.key` | `{}` | `{publicKey}`. See [Presence and push](#presence-and-push) |
 | `push.register` | `subscription` | `{}`. See [Presence and push](#presence-and-push) |
+| `alerts.list` | `limit?` | `{alerts, paddock}`. See [Alerts](#alerts) |
+| `alert.rules.get` | `{}` | `{rules}` |
+| `alert.rules.set` | `rules` | `{rules}`. Replaces the whole list. An invalid rule is a `bad_request` |
 
 `limit` defaults to 50, with a maximum of 200. Cursors are opaque strings.
 
@@ -141,6 +144,9 @@ The client adds its own codes: `timeout`, `connection_lost` and `closed`.
 | `unread` | `{botId, conversationId, unreadCount, botUnreadCount, lastReadMessageId}` |
 | `notify.rules` | `{rules}`. The rules a device just set |
 | `model` | `{botId, conversationId, current}`. A conversation's model after a `model.set` settled, whether or not it changed |
+| `alert` | `{alert, notify}`. An alert opened, changed or resolved. Upsert by id. `notify`: see [Alerts](#alerts) |
+| `alert.rules` | `{rules}`. The alert rules a device just set |
+| `paddock` | `{paddock}`. paddock reported in, about every 60 s |
 
 A user message is echoed as a `message` event to every device, including the sender. The sender matches it to its own message by `clientMessageId`.
 
@@ -242,7 +248,29 @@ Push is Web Push (RFC 8030, 8291, 8292). `push.key` returns the gateway's VAPID 
 
 A push's payload (`PushPayload`), encrypted to the subscription, is `{title, body, sound, badge, botId, conversationId, messageId}`: the bot's name, the message text, whether the rule asked for a sound, every bot's unread count when the rule counts toward the badge (else null), and the conversation a tap opens. A rule without `desktop` never pushes: a web push must show a notification. Approvals and questions never push.
 
-`welcome.features` lists `presence`, and `push` unless the gateway has no VAPID key.
+`welcome.features` lists `presence` and `alerts`, and `push` unless the gateway has no VAPID key.
+
+## Alerts
+
+System alerts (#124 in the homelab repo) come from paddock, not from a bot: unit failures, silent hosts, paddock's active checks, garage itself unreachable, and deploys. paddock opens and resolves problems and posts them to the gateway; the gateway keeps them, applies the alert rules, and tells every device. An alert is not a bot: it has no conversation and no composer, and it never counts as unread.
+
+An `Alert` is `{id, host, subject, type, status, flaps, title, detail, openedAt, resolvedAt, updatedAt, rang}`:
+
+- `type`: `unit-failed` (`subject` is the unit, without `.service`), `host-silent`, `check-down`, `check-slow` (`subject` is the check, e.g. `hindsight-health`), `garage-unreachable`, `deploy-failed` and `deploy-ok` (`host` is `fleet`, `subject` the short revision).
+- `status`: `open` or `resolved`. One alert is one card, updated in place. A deploy is open while its hosts deploy, and a failed one until those hosts deploy cleanly.
+- `flaps`: how often it reopened within 30 min of resolving. A flap is the same alert, and never rings.
+- `title`: one line. `detail`: plain text, such as the unit's last 20 journal lines or the check's output. Clients show it collapsed.
+- `rang`: whether it rang when it opened.
+
+`alerts.list` returns every open alert, then the most recently updated resolved ones, up to `limit` in all (50 by default, at most 200), and `paddock`: `{lastSeenAt, staleAfterS, inventory: {hosts, subjects}}`. paddock reports in about every 60 s; the dot is grey once `lastSeenAt` is older than `staleAfterS`, or null. `inventory` fills the rule editor's pickers.
+
+**Alert rules** are a separate ordered list from the bot rules. Each is `{host?, subject?, type?, sound, desktop, badge}`. `host`, `subject` and `type` are globs: `*` matches any run of characters and `?` one; omitted matches anything. The first matching rule decides. A match rings when its `sound`, `desktop` or `badge` is on; a match with all three off stays silent ("Stop ringing for this"), and so does no match: the alert is in the feed with no notification and no badge.
+
+An alert may ring only when it opens: a new problem, not a flap, and not a resolve. The `alert` event that delivers it then carries the matching rule's `notify`; every other `alert` event carries null. Presence routes it as it routes a message: the desktop at the desk, else a push to every subscription, with no grace window since an alert is never read. A push's payload is `{title: "Paddock", body, sound, badge, alertId}`, where `body` is the alert's `title`, never its detail; tapping it opens the feed. `badge` counts open alerts whose rule counts toward the badge, plus every bot's unread messages.
+
+When the gateway is unreachable, paddock pushes straight to the phones with the gateway's VAPID key and a copy of the alert rules and push subscriptions. Those alerts arrive later with `rang: true` and don't ring again.
+
+`paddock.lastSeenAt`, `alerts.list` and the `alert` events are all clients need for the Paddock dot: grey when stale, red when an open alert rings under the current rules (`paddockLight` in `src/alerts.ts`), else green.
 
 ## Unread
 
@@ -253,6 +281,6 @@ A bot's `unreadCount` is the sum over its conversations. `read.mark` marks every
 ## Versioning and extension
 
 - `protocols` and `protocol` are major versions. A breaking change bumps the major.
-- Additive changes need no bump: new optional fields, ops, events, and `features` (`push`, `presence`).
+- Additive changes need no bump: new optional fields, ops, events, and `features` (`push`, `presence`, `alerts`).
 - Receivers ignore unknown fields and unknown events. A server answers an unknown op with `unknown_op`. The client maps an unknown error code to `internal`. Senders send only what this document defines.
 - New values of an existing enum (`source`, `role`, an outcome) and events a client must act on are gated: the server sends them only to clients that listed the matching feature in `hello.features`.
