@@ -1,7 +1,8 @@
 import type { LegendListRef } from "@legendapp/list/react";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { useEffect, useRef, useState } from "react";
+import { ChevronRightIcon } from "lucide-react";
+import { createContext, use, useEffect, useRef, useState } from "react";
 
 import {
   conversationKey,
@@ -26,6 +27,7 @@ import { InlineButton } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { BotComposer, BOTS_ENVIRONMENT_ID } from "./BotComposer";
 import { BotModelPicker } from "./BotModelPicker";
+import { openBotRun } from "./botRunPane";
 import { LoadFailure } from "./LoadFailure";
 import { approvalChoiceFor, pendingApprovalFor, timelineEntriesFor } from "./botsPresentation";
 
@@ -47,8 +49,41 @@ function useReportFailure() {
   };
 }
 
+/** Whether a message is a scheduled or webhook result, which a run sent. */
+const fromRun = (message: ShownMessage) =>
+  message.role === "assistant" &&
+  message.status === "final" &&
+  (message.runSessionId !== undefined || message.source === "cron");
+
+const RunLinksCtx = createContext<{
+  readonly results: ReadonlyMap<string, ShownMessage>;
+  readonly view: (message: ShownMessage) => void;
+} | null>(null);
+
+/** "View run" under a scheduled or webhook result. */
+function RunLink({ messageId }: { messageId: string }) {
+  const links = use(RunLinksCtx);
+  const result = links?.results.get(messageId);
+  if (!links || !result) return null;
+  return (
+    <div className="mt-1 text-xs">
+      <InlineButton tone="muted" onClick={() => links.view(result)}>
+        <T>View run</T>
+        <ChevronRightIcon aria-hidden className="size-3" />
+      </InlineButton>
+    </div>
+  );
+}
+
 /** A bot conversation drawn by the timeline and composer threads use. "new" starts one. */
-export function BotConversationView({ botId, conversationId }: ConversationRef) {
+export function BotConversationView({
+  botId,
+  conversationId,
+  onComposerOverlay,
+}: ConversationRef & {
+  /** The composer's overlay, which the page's canvas keeps the details card clear of. */
+  onComposerOverlay?: (overlay: HTMLElement | null) => void;
+}) {
   const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
@@ -134,7 +169,30 @@ export function BotConversationView({ botId, conversationId }: ConversationRef) 
   const pendingQuestion = questions.find((card) => card.outcome === null);
   const working = activity?.state === "working";
   const awaiting = pendingApprovals.length > 0 ? "approval" : pendingQuestion ? "input" : null;
-  const author = { name: botName };
+  const results = new Map(
+    messages.filter(fromRun).map((message) => [message.id, message] as const),
+  );
+  const viewRun = (message: ShownMessage) => {
+    const show = (sessionId: string) =>
+      openBotRun(ref, {
+        sessionId,
+        kind: message.source === "cron" ? "cron" : "webhook",
+        name:
+          message.job?.name ?? (message.source === "cron" ? gt`Scheduled run` : gt`Webhook run`),
+        startedAt: null,
+      });
+    if (message.runSessionId) return show(message.runSessionId);
+    // A result from before the gateway kept run ids: it finds the job's run by time.
+    void store
+      ?.runForMessage(ref, message.id)
+      .then((sessionId) => {
+        if (sessionId) return show(sessionId);
+        toastManager.add({ type: "info", title: gt`Hermes has no run for this message.` });
+      })
+      .catch(report(gt`Could not find the run`));
+  };
+  const author = { name: botName, footer: RunLink };
+  const runLinks = { results, view: viewRun };
   const threadKey = `bot-${botId}-${conversationId}`.replaceAll(":", "-");
   const listRef = useRef<LegendListRef | null>(null);
   const [composerInset, setComposerInset] = useState(0);
@@ -207,60 +265,62 @@ export function BotConversationView({ botId, conversationId }: ConversationRef) 
       <div className="relative flex min-h-0 flex-1 flex-col bg-background">
         <SideThreadsOpenContext value={false}>
           <AssistantAuthorCtx value={author}>
-            <MessagesTimeline
-              listRef={listRef}
-              timelineEntries={entries}
-              pendingApprovals={pendingApprovals}
-              canOperateThread={connected}
-              onRespondToApproval={async (requestId, decision) => {
-                const choice = approvalChoiceFor(decision);
-                if (!choice || !store) return;
-                await store
-                  .respondToApproval(ref, requestId, choice)
-                  .catch(report(gt`Could not answer the approval`));
-              }}
-              isWorking={working}
-              awaitingUser={awaiting}
-              activeTurnStartedAt={activity?.since ?? null}
-              providerStartingLabel={working ? (activity.status ?? null) : null}
-              latestRun={null}
-              turnDiffSummaries={NO_TURN_DIFFS}
-              runs={NO_RUNS}
-              routeThreadKey={threadKey}
-              onOpenThread={ignore}
-              supportsConversationRollback={false}
-              onRevertToTurnCount={ignore}
-              isRevertingCheckpoint={false}
-              onImageExpand={setExpandedImage}
-              onFileOpen={download}
-              onFileDownload={download}
-              activeThreadEnvironmentId={BOTS_ENVIRONMENT_ID}
-              markdownCwd={undefined}
-              resolvedTheme={resolvedTheme}
-              timestampFormat="locale"
-              workspaceRoot={undefined}
-              anchorMessageId={null}
-              onAnchorReady={ignore}
-              onAnchorSizeChanged={ignore}
-              contentInsetEndAdjustment={composerInset}
-              emptyPlaceholderInset={composerInset}
-              hideEmptyPlaceholder={!isNew}
-              liveFollowEnabled={follow.timelineLiveFollowEnabled}
-              onIsAtEndChange={follow.onIsAtEndChangeStable}
-              onViewportAttach={follow.attachTimelineViewport}
-              onFooterGrow={follow.onTimelineFooterGrowStable}
-              footer={footer}
-              historyControls={
-                view?.olderCursor
-                  ? {
-                      hasMoreHistory: true,
-                      loading: view.loading === "older",
-                      error: null,
-                      onLoadEarlier: () => void store?.loadOlder(ref),
-                    }
-                  : undefined
-              }
-            />
+            <RunLinksCtx value={runLinks}>
+              <MessagesTimeline
+                listRef={listRef}
+                timelineEntries={entries}
+                pendingApprovals={pendingApprovals}
+                canOperateThread={connected}
+                onRespondToApproval={async (requestId, decision) => {
+                  const choice = approvalChoiceFor(decision);
+                  if (!choice || !store) return;
+                  await store
+                    .respondToApproval(ref, requestId, choice)
+                    .catch(report(gt`Could not answer the approval`));
+                }}
+                isWorking={working}
+                awaitingUser={awaiting}
+                activeTurnStartedAt={activity?.since ?? null}
+                providerStartingLabel={working ? (activity.status ?? null) : null}
+                latestRun={null}
+                turnDiffSummaries={NO_TURN_DIFFS}
+                runs={NO_RUNS}
+                routeThreadKey={threadKey}
+                onOpenThread={ignore}
+                supportsConversationRollback={false}
+                onRevertToTurnCount={ignore}
+                isRevertingCheckpoint={false}
+                onImageExpand={setExpandedImage}
+                onFileOpen={download}
+                onFileDownload={download}
+                activeThreadEnvironmentId={BOTS_ENVIRONMENT_ID}
+                markdownCwd={undefined}
+                resolvedTheme={resolvedTheme}
+                timestampFormat="locale"
+                workspaceRoot={undefined}
+                anchorMessageId={null}
+                onAnchorReady={ignore}
+                onAnchorSizeChanged={ignore}
+                contentInsetEndAdjustment={composerInset}
+                emptyPlaceholderInset={composerInset}
+                hideEmptyPlaceholder={!isNew}
+                liveFollowEnabled={follow.timelineLiveFollowEnabled}
+                onIsAtEndChange={follow.onIsAtEndChangeStable}
+                onViewportAttach={follow.attachTimelineViewport}
+                onFooterGrow={follow.onTimelineFooterGrowStable}
+                footer={footer}
+                historyControls={
+                  view?.olderCursor
+                    ? {
+                        hasMoreHistory: true,
+                        loading: view.loading === "older",
+                        error: null,
+                        onLoadEarlier: () => void store?.loadOlder(ref),
+                      }
+                    : undefined
+                }
+              />
+            </RunLinksCtx>
           </AssistantAuthorCtx>
         </SideThreadsOpenContext>
         {follow.showScrollToBottom ? (
@@ -274,6 +334,7 @@ export function BotConversationView({ botId, conversationId }: ConversationRef) 
       <div
         ref={(overlay) => {
           follow.attachComposerOverlay(overlay);
+          onComposerOverlay?.(overlay);
           if (!overlay) return;
           const measure = () => setComposerInset(Math.ceil(overlay.getBoundingClientRect().height));
           measure();
@@ -281,6 +342,7 @@ export function BotConversationView({ botId, conversationId }: ConversationRef) 
           return () => {
             stop();
             follow.attachComposerOverlay(null);
+            onComposerOverlay?.(null);
           };
         }}
         data-chat-composer-overlay="true"

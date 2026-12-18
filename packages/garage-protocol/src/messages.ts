@@ -171,6 +171,11 @@ export interface Message {
    * so order alone doesn't say which is the reply. Absent from an older gateway.
    */
   work?: boolean;
+  /**
+   * The Hermes session of the run that sent this result. A scheduled result's is known when it
+   * arrives; a webhook result's is found shortly after, and the message arrives again with it.
+   */
+  runSessionId?: string;
 }
 
 /** A conversation's or a bot's model. Hermes reports "openrouter" when no provider is configured. */
@@ -211,6 +216,101 @@ export interface NotifyRule extends Notify {
   bot?: string;
   kind?: NotifyKind;
   job?: string;
+}
+
+/** One of the owner's groups of bots. `bots` is in display order. */
+export interface Department {
+  id: string;
+  name: string;
+  bots: string[];
+}
+
+/**
+ * How the bot list is laid out, the same on every device. It has the departments in order,
+ * then the bots in none. A bot is in at most one place. A bot the layout doesn't name
+ * goes at the end of `ungrouped`.
+ */
+export interface DepartmentLayout {
+  departments: Department[];
+  ungrouped: string[];
+}
+
+/** A scheduled job, from Hermes's cron store. Times are ISO 8601, as Hermes stores them. */
+export interface CronJob {
+  id: string;
+  name: string;
+  /** How Hermes shows the schedule, such as "every 1h". */
+  schedule: string | null;
+  enabled: boolean;
+  state: string | null;
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+  lastStatus: string | null;
+  lastError: string | null;
+}
+
+/** A run the bot did on its own, either a scheduled job's or one a webhook route woke. */
+export interface Run {
+  /** The run's Hermes session, for `run.transcript`. Null for a script-only job's run, which leaves no session. */
+  sessionId: string | null;
+  kind: "cron" | "webhook";
+  /** The job's name, or the route's. */
+  name: string;
+  jobId: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  /** `running`, `ok`, or Hermes's outcome for a scheduled run (`error`, `cancelled`, ...). */
+  status: string;
+  messageCount: number;
+  toolCalls: number;
+  tokens: number;
+}
+
+export interface RunToolCall {
+  id: string | null;
+  name: string | null;
+  /** As the model wrote them: JSON text. */
+  arguments: string;
+}
+
+/** One message of a run, as Hermes stored it. A `tool` message is a tool's result. */
+export interface RunMessage {
+  id: string;
+  role: "user" | "assistant" | "tool";
+  text: string;
+  /** The model's reasoning before this message, when the provider returned it. */
+  reasoning: string | null;
+  toolCalls: RunToolCall[];
+  toolCallId: string | null;
+  toolName: string | null;
+  at: string | null;
+}
+
+/** Something that wakes the bot. It's a webhook route, static from Nix or dynamic, or an MCP event subscription. */
+export interface Watcher {
+  name: string;
+  kind: "static" | "dynamic" | "mcp_event";
+  deliver: string | null;
+  enabled: boolean;
+  description: string | null;
+  createdAt?: string | null;
+  event?: { server: string | null; name: string | null } | null;
+  /** An MCP event subscription's lease. Past `expiresAt` it has lapsed. */
+  lease?: { grantedAt: string | null; expiresAt: string | null } | null;
+}
+
+/** How full a conversation's context is, as Hermes's status bar shows it. */
+export interface ConversationContext {
+  /** Tokens in context now. */
+  used: number;
+  /** The model's context window. */
+  window: number;
+  percent: number;
+  /** Where Hermes compacts on its own, in tokens and as a share of the window. */
+  compactAt: number | null;
+  compactAtPercent: number | null;
+  /** How many times this conversation has been compacted. */
+  compactions: number;
 }
 
 export const APPROVAL_CHOICES = ["once", "session", "always", "deny"] as const;
@@ -401,6 +501,28 @@ export interface Ops {
   "notify.rules.get": { params: Record<string, never>; result: { rules: NotifyRule[] } };
   /** Replaces the whole list. First match wins; no match is silent. */
   "notify.rules.set": { params: { rules: NotifyRule[] }; result: { rules: NotifyRule[] } };
+  "departments.get": { params: Record<string, never>; result: DepartmentLayout };
+  /** Replaces the whole layout. */
+  "departments.set": { params: DepartmentLayout; result: DepartmentLayout };
+  "cron.list": { params: { botId: string }; result: { jobs: CronJob[] } };
+  /** Runs newest first. With `jobId`, that job's; with `route`, that route's; with neither, all of them. */
+  "runs.list": {
+    params: { botId: string; jobId?: string; route?: string; limit?: number };
+    result: { runs: Run[] };
+  };
+  /** A run's messages, oldest first. */
+  "run.transcript": { params: { botId: string; sessionId: string }; result: { messages: RunMessage[] } };
+  /** The run that sent a scheduled or webhook result, or null. */
+  "run.forMessage": {
+    params: { botId: string; conversationId: string; messageId: string };
+    result: { sessionId: string | null };
+  };
+  "watchers.list": { params: { botId: string }; result: { watchers: Watcher[] } };
+  /** Null while no agent holds the conversation, which is after a restart until its next turn. */
+  "conversation.context": {
+    params: { botId: string; conversationId: string };
+    result: { context: ConversationContext | null };
+  };
   /**
    * The workstation's presence, from its presence service: GNOME's idle time and
    * screen lock. A report ends when its connection closes. Feature `presence`.
@@ -547,6 +669,14 @@ const opNames: Record<Op, true> = {
   "read.mark": true,
   "notify.rules.get": true,
   "notify.rules.set": true,
+  "departments.get": true,
+  "departments.set": true,
+  "cron.list": true,
+  "runs.list": true,
+  "run.transcript": true,
+  "run.forMessage": true,
+  "watchers.list": true,
+  "conversation.context": true,
   "presence.report": true,
   "push.key": true,
   "push.register": true,
@@ -644,6 +774,10 @@ export interface Events {
   };
   /** A device replaced the notification rules. */
   "notify.rules": { rules: NotifyRule[] };
+  /** A device replaced the department layout, or a deleted bot left it. */
+  departments: DepartmentLayout;
+  /** A conversation's context after a turn ended. Null when nothing is known, as after a compaction. */
+  context: { botId: string; conversationId: string; context: ConversationContext | null };
   /** After a `model.set`: the conversation's model now, whether or not the switch took. */
   model: { botId: string; conversationId: string; current: ModelRef };
   /**
@@ -675,6 +809,8 @@ const eventNames: Record<EventName, true> = {
   "question.resolved": true,
   unread: true,
   "notify.rules": true,
+  departments: true,
+  context: true,
   model: true,
   alert: true,
   "alert.rules": true,

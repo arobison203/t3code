@@ -21,7 +21,7 @@ import {
 import type { AsyncResult, Atom } from "effect/reactivity";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
-import { createContext, type MouseEvent, type ReactNode } from "react";
+import { createContext, type ComponentType, type MouseEvent, type ReactNode } from "react";
 import { type LegendListRef } from "@legendapp/list/react";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import type { PendingApproval } from "../../session-logic";
@@ -130,8 +130,12 @@ export const TimelineRowActivityCtx = createContext<TimelineRowActivityState>(nu
 /**
  * Who writes the assistant rows when it isn't T3 Code, such as a bot. Its text keeps single line
  * breaks: a bot's tool progress lines aren't written for Markdown's paragraph folding.
+ * `footer` renders under each message, such as a link from a bot's result to its run.
  */
-export const AssistantAuthorCtx = createContext<{ readonly name: string } | null>(null);
+export const AssistantAuthorCtx = createContext<{
+  readonly name: string;
+  readonly footer?: ComponentType<{ readonly messageId: MessageId }>;
+} | null>(null);
 
 export interface WorkGroupViewState {
   scrollPositions: Map<string, WorkGroupScrollAnchor>;
