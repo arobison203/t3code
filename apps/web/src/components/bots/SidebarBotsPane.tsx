@@ -29,10 +29,12 @@ import {
   ShieldQuestionIcon,
   SquarePenIcon,
   Trash2Icon,
+  XIcon,
 } from "lucide-react";
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 
-import type { BotsSnapshot } from "~/bots/botsModel";
+import { botDraftKeys, discardBotDrafts, useBotDraftStore } from "~/bots/botDraftStore";
+import { conversationKey, type BotsSnapshot } from "~/bots/botsModel";
 import { useBotsConnectionSettings } from "~/bots/botsSettings";
 import { useBotsSnapshot, useBotsStore, type BotsStore } from "~/bots/botsStore";
 import {
@@ -51,6 +53,7 @@ import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn, randomUUID } from "~/lib/utils";
 import { formatRelativeTime } from "~/timestampFormat";
 import { markdownPlainText } from "../chat/timelineMinimapItems";
+import { draftPenClassName, draftSurfaceClassName } from "../sidebar/SidebarThreadRow";
 import { Button } from "../ui/button";
 import {
   Menu,
@@ -598,6 +601,13 @@ function BotRow(props: {
     );
   };
   const isActive = params.botId === bot.id;
+  const shownKey =
+    isActive && params.conversationId
+      ? conversationKey({ botId: bot.id, conversationId: params.conversationId })
+      : null;
+  const hasDraft = useBotDraftStore((s) => botDraftKeys(s.drafts, bot.id, shownKey).length > 0);
+  const discardDrafts = () =>
+    discardBotDrafts(botDraftKeys(useBotDraftStore.getState().drafts, bot.id, shownKey));
   // The gateway counts a reply once its turn ends; the count stays hidden while one runs.
   const unread = status === "working" ? 0 : bot.unreadCount;
   const shown =
@@ -640,6 +650,7 @@ function BotRow(props: {
     bot.name,
     bot.online === false ? gt`Offline` : null,
     muted ? gt`Muted` : null,
+    hasDraft ? gt`Unsent draft` : null,
     shown?.label,
     unread > 0 ? gt`${{ count: unread }} unread` : null,
   ];
@@ -659,7 +670,9 @@ function BotRow(props: {
               "group/sidebar-row relative flex w-full cursor-pointer items-center gap-2.5 rounded-md px-(--sidebar-row-content-inset) py-1.5 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               isActive
                 ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
-                : "text-sidebar-foreground hover:bg-sidebar-row-hover",
+                : hasDraft
+                  ? cn(draftSurfaceClassName, "text-sidebar-foreground")
+                  : "text-sidebar-foreground hover:bg-sidebar-row-hover",
             )}
             onClick={openLatest}
             onKeyDown={handleKeyDown}
@@ -668,6 +681,20 @@ function BotRow(props: {
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <div className="flex h-5 min-w-0 items-center gap-1.5">
                 <span className="flex min-w-0 flex-1 items-center gap-1">
+                  {hasDraft ? (
+                    <SharedTooltipTrigger
+                      render={
+                        <span
+                          role="img"
+                          aria-label={gt`Unsent draft`}
+                          className="inline-flex shrink-0 items-center"
+                        />
+                      }
+                      label={<T>Unsent draft</T>}
+                    >
+                      <SquarePenIcon aria-hidden className={draftPenClassName} />
+                    </SharedTooltipTrigger>
+                  ) : null}
                   <span className="min-w-0 truncate text-sm font-medium">{bot.name}</span>
                   {muted ? (
                     <BellOffIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
@@ -690,6 +717,24 @@ function BotRow(props: {
                     ) : null}
                   </span>
                   <span className="absolute inset-y-0 right-0 flex items-center opacity-0 has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:opacity-100">
+                    {hasDraft ? (
+                      <SharedTooltipTrigger
+                        render={
+                          <Button
+                            size="icon-xs"
+                            variant="ghost-muted"
+                            aria-label={gt`Discard draft`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              discardDrafts();
+                            }}
+                          />
+                        }
+                        label={<T>Discard draft</T>}
+                      >
+                        <XIcon />
+                      </SharedTooltipTrigger>
+                    ) : null}
                     <Menu>
                       <MenuTrigger
                         render={
