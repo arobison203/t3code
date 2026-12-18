@@ -100,6 +100,14 @@ All params and results are objects. Optional params may be omitted.
 | `read.mark` | `botId, conversationId, messageId` | `{unreadCount, botUnreadCount}` |
 | `notify.rules.get` | `{}` | `{rules}` |
 | `notify.rules.set` | `rules` | `{rules}`. Replaces the whole list. An invalid rule is a `bad_request` |
+| `departments.get` | `{}` | `{departments, ungrouped}`. See [Departments](#departments) |
+| `departments.set` | `departments, ungrouped` | `{departments, ungrouped}`. Replaces the whole layout. An invalid one is a `bad_request` |
+| `cron.list` | `botId` | `{jobs}`. See [Runs](#runs) |
+| `runs.list` | `botId, jobId?, route?, limit?` | `{runs}`, newest first. With `jobId`, that job's runs; with `route`, that webhook route's; with neither, all of them. Both is a `bad_request`. See [Runs](#runs) |
+| `run.transcript` | `botId, sessionId` | `{messages}`, oldest first. A session not in this bot's store is `not_found` |
+| `run.forMessage` | `botId, conversationId, messageId` | `{sessionId}`, the run that sent a scheduled or webhook result, or null |
+| `watchers.list` | `botId` | `{watchers}`. See [Runs](#runs) |
+| `conversation.context` | `botId, conversationId` | `{context}`, or `{context: null}` when nothing is known. See [Runs](#runs) |
 | `presence.report` | `idleMs, locked` | `{}`. See [Presence and push](#presence-and-push) |
 | `push.key` | `{}` | `{publicKey}`. See [Presence and push](#presence-and-push) |
 | `push.register` | `subscription` | `{}`. See [Presence and push](#presence-and-push) |
@@ -143,6 +151,8 @@ The client adds its own codes: `timeout`, `connection_lost` and `closed`.
 | `question.requested` / `question.resolved` | `{question}` / `{…, questionId, outcome}` |
 | `unread` | `{botId, conversationId, unreadCount, botUnreadCount, lastReadMessageId}` |
 | `notify.rules` | `{rules}`. The rules a device just set |
+| `departments` | `{departments, ungrouped}`. The layout a device just set, or the layout after a deleted bot left it |
+| `context` | `{botId, conversationId, context}`. A conversation's context after a turn ended. See [Runs](#runs) |
 | `model` | `{botId, conversationId, current}`. A conversation's model after a `model.set` settled, whether or not it changed |
 | `alert` | `{alert, notify}`. An alert opened, changed or resolved. Upsert by id. `notify`: see [Alerts](#alerts) |
 | `alert.rules` | `{rules}`. The alert rules a device just set |
@@ -173,7 +183,28 @@ A bot is a Hermes profile (`~/.hermes/profiles/<id>`, or `default` for the root)
 
 **`bot.delete`** moves the profile to `~/.hermes/trash/<id>-<UTC time>`; moving it back restores it. The gateway keeps the bot's conversations. `default` and a profile that isn't a garage bot are `forbidden`.
 
-`bot.create`, `bot.configure` and `bot.avatar` emit `bot`; `bot.delete` emits `bot.deleted`.
+`bot.create`, `bot.configure` and `bot.avatar` emit `bot`; `bot.delete` emits `bot.deleted`, then `departments` if the bot was in the layout.
+
+## Departments
+
+Departments are the owner's groups of bots. The gateway stores one layout, and every device shows the same one.
+
+- `departments` is `[{id, name, bots}]` in display order. The client picks `id`, and it must be unique in the layout. `name` is 1 to 64 characters, trimmed. `bots` is bot ids in display order.
+- `ungrouped` is the order of the bots in no department.
+- A bot is in at most one place. A bot the layout doesn't name goes at the end of `ungrouped`, so a new bot shows up without a write.
+- The gateway doesn't check that a named bot exists, so an offline bot keeps its place. `bot.delete` takes the bot out.
+- Before the first `departments.set`, `departments.get` returns `{departments: [], ungrouped: []}`.
+
+## Runs
+
+These ops show what a bot does on its own, and how full a conversation's context is. The gateway reads it from Hermes's stores, with the same functions Hermes's own dashboard uses to inspect one profile, and never writes to them.
+
+- **Jobs.** `cron.list` returns `{id, name, schedule, enabled, state, nextRunAt, lastRunAt, lastStatus, lastError}` from the profile's cron store. `schedule` is the text Hermes shows for the schedule.
+- **Runs.** `runs.list` returns `{sessionId, kind, name, jobId, startedAt, endedAt, status, messageCount, toolCalls, tokens}`. `kind` is `cron` or `webhook`. A scheduled run is one execution of its job, and a script-only job's run has no `sessionId`. A webhook run is a Hermes session with source `webhook`, and its `name` is the route.
+- **Transcripts.** `run.transcript` returns `{id, role, text, reasoning, toolCalls, toolCallId, toolName, at}`. `role` is `user` for the prompt, `assistant`, or `tool` for a tool's result, which is cut at 4000 characters. `reasoning` is the model's, when the provider returned it. Each of `toolCalls` is `{id, name, arguments}`, with the arguments as the model wrote them.
+- **A result's run.** A message a run sent has `runSessionId`. Hermes names the run when it delivers a scheduled result. A webhook result carries no name, so a few seconds after it arrives the gateway looks for a webhook run that started within the hour before it and has the result's text as a reply. When it finds one, the message arrives again with `runSessionId`. A notice the run sent (a memory recall, a restart) is no reply, so it gets none. `run.forMessage` does the same lookup on request. For a scheduled result Hermes didn't name the run of, which is every one from before the gateway kept the name, it takes the last run of the result's job to start before the result. A run it finds is kept on the message.
+- **Watchers.** `watchers.list` returns `{name, kind, deliver, enabled, description, createdAt?, event?, lease?}`. `kind` is `static` for a route Nix writes, `dynamic` for one a bot made, or `mcp_event` for an event subscription to T3 or another MCP server, which also has `event` and `lease`. A lease past `expiresAt` has lapsed. Secrets are never sent.
+- **Context.** `conversation.context` and the `context` event carry `{used, window, percent, compactAt, compactAtPercent, compactions}`, the figures Hermes's status bar shows, read from the agent holding the conversation. `compactAt` is where Hermes compacts on its own. The gateway sends `context` when a turn ends. Only an agent can measure, and none holds a conversation after a restart or an eviction until its next turn. Until then the gateway answers with the last figures it kept for the Hermes session the conversation is in. A `/new` or a compaction starts another session, so after one there are no figures until the next turn, and the event carries `context: null`.
 
 ## Messages
 

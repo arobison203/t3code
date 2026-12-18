@@ -43,6 +43,7 @@ import { UserFileCards } from "./TimelineUserMessageRow";
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const author = use(AssistantAuthorCtx);
+  const Footer = author?.footer;
   const gt = useGT();
   // The timeline holds a streaming message's row while only its text grows.
   const liveText = useAssistantMessageText(
@@ -141,6 +142,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             <UserFileCards files={files} copyMarkdownFor={() => undefined} />
           </div>
         ) : null}
+        {Footer ? <Footer messageId={row.message.id} /> : null}
         {!row.showAssistantMeta &&
         !row.assistantMetaBelow &&
         row.projectedItem?.item.status === "interrupted" ? (

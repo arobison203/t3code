@@ -7,6 +7,7 @@ import {
   type Attachment,
   type AttachmentUpload,
   type BotDetail,
+  type DepartmentLayout,
   type GarageClient,
   type Message,
   type ModelRef,
@@ -40,6 +41,7 @@ import {
   updateMessages,
   upsertBot,
   upsertMessage,
+  withContext,
   withoutBot,
   withoutConversation,
   type BotsSnapshot,
@@ -198,6 +200,10 @@ function createBotsStore(settings: BotsConnectionSettings) {
       once("rules", async () => {
         const { rules } = await request("notify.rules.get", {});
         update((s) => ({ ...s, rules }));
+      }),
+      once("layout", async () => {
+        const layout = await request("departments.get", {});
+        update((s) => ({ ...s, layout }));
       }),
     ]);
   };
@@ -485,6 +491,31 @@ function createBotsStore(settings: BotsConnectionSettings) {
         throw error;
       }
     },
+    /** Shows the new layout at once; on failure, puts back what the gateway has. */
+    setLayout: async (layout: DepartmentLayout) => {
+      const previous = snapshot.layout;
+      update((s) => ({ ...s, layout }));
+      try {
+        const saved = await request("departments.set", layout);
+        update((s) => ({ ...s, layout: saved }));
+      } catch (error) {
+        update((s) => ({ ...s, layout: previous }));
+        throw error;
+      }
+    },
+    /** The context figures before the conversation's next turn sends them. */
+    loadContext: async (ref: ConversationRef) => {
+      const { context } = await request("conversation.context", ref);
+      update((s) => withContext(s, ref, context));
+    },
+    // What a bot did on its own. Read when shown; nothing here is kept.
+    cronJobs: async (botId: string) => (await request("cron.list", { botId })).jobs,
+    runs: async (botId: string, limit = 30) => (await request("runs.list", { botId, limit })).runs,
+    watchers: async (botId: string) => (await request("watchers.list", { botId })).watchers,
+    runTranscript: async (botId: string, sessionId: string) =>
+      (await request("run.transcript", { botId, sessionId })).messages,
+    runForMessage: async (ref: ConversationRef, messageId: string) =>
+      (await request("run.forMessage", { ...ref, messageId })).sessionId,
     setAlertRules,
     /** "Ring for this…" and "Stop ringing for this": the new rule goes first, so it wins. */
     addAlertRuleFirst: async (rule: AlertRule) => {

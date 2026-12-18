@@ -9,6 +9,8 @@ import {
   type Bot,
   type BotDetail,
   type Conversation,
+  type ConversationContext,
+  type DepartmentLayout,
   type EventFrame,
   type Message,
   type ModelProvider,
@@ -62,12 +64,16 @@ export interface BotsSnapshot {
   readonly connection: BotsConnection;
   readonly bots: ReadonlyArray<Bot> | null;
   readonly conversations: Readonly<Record<string, ReadonlyArray<Conversation> | null>>;
-  /** These five are keyed by `conversationKey`. */
+  /** These six are keyed by `conversationKey`. */
   readonly views: Readonly<Record<string, ConversationView>>;
   readonly approvals: Readonly<Record<string, ReadonlyArray<ShownApproval>>>;
   readonly questions: Readonly<Record<string, ReadonlyArray<ShownQuestion>>>;
   readonly activity: Readonly<Record<string, ShownActivity>>;
   readonly models: Readonly<Record<string, ShownModel>>;
+  /** How full each conversation's context is, from the gateway; absent while it doesn't know. */
+  readonly contexts: Readonly<Record<string, ConversationContext>>;
+  /** The departments, the same on every device. Null until `departments.get` answers. */
+  readonly layout: DepartmentLayout | null;
   readonly rules: ReadonlyArray<NotifyRule> | null;
   /** The gateway's welcome lists feature `alerts`. Older gateways have no lab alerts. */
   readonly alertsAvailable: boolean;
@@ -90,6 +96,8 @@ export const EMPTY_BOTS_SNAPSHOT: BotsSnapshot = {
   questions: {},
   activity: {},
   models: {},
+  contexts: {},
+  layout: null,
   rules: null,
   alertsAvailable: false,
   alerts: null,
@@ -158,6 +166,7 @@ export function withoutBot(snapshot: BotsSnapshot, botId: string): BotsSnapshot 
     questions: drop(snapshot.questions),
     activity: drop(snapshot.activity),
     models: drop(snapshot.models),
+    contexts: drop(snapshot.contexts),
     loadErrors: Object.fromEntries(
       Object.entries(snapshot.loadErrors).filter(
         ([key]) => key !== conversationsLoad(botId) && !key.startsWith(`history:${prefix}`),
@@ -188,8 +197,20 @@ export function withoutConversation(snapshot: BotsSnapshot, ref: ConversationRef
     questions: drop(snapshot.questions),
     activity: drop(snapshot.activity),
     models: drop(snapshot.models),
+    contexts: drop(snapshot.contexts),
     loadErrors,
   };
+}
+
+/** Null drops the figures: after a compaction the old ones would be wrong. */
+export function withContext(
+  snapshot: BotsSnapshot,
+  ref: ConversationRef,
+  context: ConversationContext | null,
+): BotsSnapshot {
+  const key = conversationKey(ref);
+  const { [key]: _old, ...rest } = snapshot.contexts;
+  return { ...snapshot, contexts: context ? { ...rest, [key]: context } : rest };
 }
 
 type Previewed = { readonly lastMessage?: Message | null; readonly updatedAt?: string | null };
@@ -432,6 +453,10 @@ export function applyEvent(snapshot: BotsSnapshot, frame: EventFrame): BotsSnaps
       return { ...snapshot, alertRules: frame.data.rules };
     case "paddock":
       return { ...snapshot, paddock: frame.data.paddock };
+    case "departments":
+      return { ...snapshot, layout: frame.data };
+    case "context":
+      return withContext(snapshot, frame.data, frame.data.context);
   }
 }
 
