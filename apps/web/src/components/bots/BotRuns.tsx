@@ -1,5 +1,5 @@
 import type { CronJob, Run, RunMessage, Watcher } from "@garage/protocol";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import {
   BrainIcon,
   CalendarClockIcon,
@@ -209,14 +209,9 @@ export function CronJobList({ jobs }: { jobs: ReadonlyArray<CronJob> }) {
                 <p className="font-medium">{job.name}</p>
                 {job.lastRunAt ? (
                   <p className="text-muted-foreground">
-                    <T>
-                      Last ran <Var>{formatRelativeTimeLabel(job.lastRunAt, now, m)}</Var>
-                      {job.lastStatus ? (
-                        <>
-                          , <Var>{job.lastStatus}</Var>
-                        </>
-                      ) : null}
-                    </T>
+                    {job.lastStatus
+                      ? gt`Last ran ${{ time: formatRelativeTimeLabel(job.lastRunAt, now, m) }}, ${{ status: job.lastStatus }}`
+                      : gt`Last ran ${{ time: formatRelativeTimeLabel(job.lastRunAt, now, m) }}`}
                   </p>
                 ) : null}
                 {job.lastError ? (
