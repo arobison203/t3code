@@ -176,10 +176,8 @@ export function BotConversationView({
     const show = (sessionId: string) =>
       openBotRun(ref, {
         sessionId,
-        kind: message.source === "cron" ? "cron" : "webhook",
-        name:
+        title:
           message.job?.name ?? (message.source === "cron" ? gt`Scheduled run` : gt`Webhook run`),
-        startedAt: null,
       });
     if (message.runSessionId) return show(message.runSessionId);
     // A result from before the gateway kept run ids: it finds the job's run by time.

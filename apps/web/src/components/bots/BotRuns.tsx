@@ -24,7 +24,7 @@ import {
 } from "../chat/threadDetailsPanelStyles";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import type { ShownRun } from "./botRunPane";
+import type { OpenableRun } from "./botRunPane";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -70,10 +70,8 @@ export function useBotActivity(store: BotsStore | null, botId: string, runLimit:
   return read.botId === botId ? read : { botId, asOf: null, data: null, error: null };
 }
 
-export const shownRun = (run: Run): ShownRun | null =>
-  run.sessionId
-    ? { sessionId: run.sessionId, kind: run.kind, name: run.name, startedAt: run.startedAt }
-    : null;
+const openableRun = (run: Run): OpenableRun | null =>
+  run.sessionId ? { sessionId: run.sessionId, title: run.name } : null;
 
 const OK_STATUSES = new Set(["ok", "completed", "success", "delivered"]);
 
@@ -142,13 +140,13 @@ export function RunList({
 }: {
   runs: ReadonlyArray<Run>;
   activeSessionId?: string | null;
-  onOpen: (run: ShownRun) => void;
+  onOpen: (run: OpenableRun) => void;
 }) {
   const detail = useRunDetail();
   return (
     <ul className="m-0 list-none p-0">
       {runs.map((run, index) => {
-        const shown = shownRun(run);
+        const shown = openableRun(run);
         return (
           <li key={run.sessionId ?? `${run.name}:${run.startedAt ?? index}`}>
             <button

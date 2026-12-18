@@ -1,184 +1,173 @@
-import { T, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, XIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useAtomValue } from "@effect/atom-react";
+import type { ReactNode, Ref } from "react";
 
-import { conversationKey, type ConversationRef } from "~/bots/botsModel";
+import type { ConversationRef } from "~/bots/botsModel";
 import type { BotsStore } from "~/bots/botsStore";
-import { usePreviewPanelInlineSize } from "~/hooks/usePreviewPanelInlineSize";
 import { isElectron } from "~/env";
-import { cn } from "~/lib/utils";
-import { usePanelAnimationSettings } from "~/panelAnimations";
-import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
-import { PreviewPanelShell } from "../preview/PreviewPanelShell";
+import { usePreviewPanelInlineSize } from "~/hooks/usePreviewPanelInlineSize";
+import { isTerminalFocused } from "~/lib/terminalFocus";
+import { usePanelAnimationSettings, usePanelPresence } from "~/panelAnimations";
+import {
+  selectThreadRightPanelState,
+  useRightPanelStore,
+  type RightPanelSurface,
+} from "~/rightPanelStore";
+import { primaryServerKeybindingsAtom } from "~/state/server";
 import { RightPanelSheet } from "../RightPanelSheet";
-import { Button } from "../ui/button";
+import { RightPanelTabs, type RightPanelTabsHandle } from "../RightPanelTabs";
 import { ScrollArea } from "../ui/scroll-area";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { botThreadRef, openBotRun, useBotRunPaneStore, type ShownRun } from "./botRunPane";
-import { RunList, RunTranscript, useBotActivity, useNow } from "./BotRuns";
+import { botThreadRef } from "./botRunPane";
+import { RunTranscript } from "./BotRuns";
 
-const RUNS_LISTED = 30;
+const NO_PENDING_SURFACES = new Set<string>();
+const NO_PREVIEW_SESSIONS = {};
+const NO_DESKTOP_STATE = {};
+const NO_TERMINAL_LABELS = new Map<string, string>();
+
+export function getBotPageShortcutContext() {
+  return {
+    terminalFocus: isTerminalFocused(),
+    terminalOpen: false,
+    previewFocus: false,
+    previewOpen: false,
+    modelPickerOpen: false,
+    isWeb: !isElectron,
+    isDesktop: isElectron,
+  };
+}
 
 /**
- * A bot conversation's right pane: a run's transcript, or the bot's runs to pick one from.
- * It opens and closes per conversation, as a thread's right panel does.
+ * A conversation's right panel state. It stays present while it animates closed, so the page's
+ * titlebar controls stay with it, as a thread's do.
+ */
+export function useBotRunPanel(conversation: ConversationRef) {
+  const threadRef = botThreadRef(conversation);
+  const panel = useRightPanelStore((s) => selectThreadRightPanelState(s.byThreadKey, threadRef));
+  const selected = panel.surfaces.find((surface) => surface.id === panel.activeSurfaceId);
+  const selectedRun = selected?.kind === "bot-run" ? selected : null;
+  const { active: animated, durationMs } = usePanelAnimationSettings();
+  const presence = usePanelPresence(
+    panel.isOpen && selectedRun !== null,
+    { run: selectedRun, surfaces: panel.surfaces },
+    animated,
+    threadRef.threadId,
+    durationMs,
+  );
+  return {
+    threadRef,
+    open: panel.isOpen,
+    /** A run tab is there to show, so the panel toggle has something to open. */
+    available: selectedRun !== null,
+    present: presence.present && presence.value?.run != null,
+    run: presence.value?.run ?? null,
+    surfaces: presence.value?.surfaces ?? panel.surfaces,
+    animationDurationMs: animated ? durationMs : 0,
+  };
+}
+
+export type BotRunPanel = ReturnType<typeof useBotRunPanel>;
+
+/**
+ * A bot conversation's right panel: T3's own tabbed panel, holding the runs opened from the
+ * conversation as tabs.
  */
 export function BotRunPane({
+  ref,
   store,
   conversation,
+  panel,
   sheet,
+  maximized,
   workspaceLayoutElement,
   layoutControls,
 }: {
+  ref: Ref<RightPanelTabsHandle>;
   store: BotsStore | null;
   conversation: ConversationRef;
+  panel: BotRunPanel;
   sheet: boolean;
+  maximized: boolean;
   workspaceLayoutElement: HTMLElement | null;
-  /** The page's panel toggles, which move into the pane's bar while it is open beside the chat. */
+  /** The page's panel toggles, which the sheet carries in its tab bar. */
   layoutControls: ReactNode;
 }) {
-  const gt = useGT();
-  const threadRef = botThreadRef(conversation);
-  const open = useRightPanelStore(
-    (s) => selectThreadRightPanelState(s.byThreadKey, threadRef).isOpen,
-  );
-  const { active: animated, durationMs } = usePanelAnimationSettings();
+  const { threadRef, run } = panel;
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const inlineSize = usePreviewPanelInlineSize({
     container: workspaceLayoutElement,
-    widthStorageKey: `garage:run-pane-width:${conversationKey(conversation)}`,
+    widthStorageKey: "garage:bot-run-panel-width",
   });
-  const close = () => useRightPanelStore.getState().close(threadRef);
-  const body = open ? (
-    <BotRunPaneBody
-      store={store}
-      conversation={conversation}
-      trailing={
-        sheet ? (
-          <Button size="icon-xs" variant="ghost" onClick={close} aria-label={gt`Close`}>
-            <XIcon />
-          </Button>
-        ) : (
-          layoutControls
-        )
+  if (!panel.present || run === null) return null;
+
+  const closeSurfaces = (surfaces: readonly RightPanelSurface[]) =>
+    useRightPanelStore.getState().closeSurfaces(
+      threadRef,
+      surfaces.map((surface) => surface.id),
+    );
+  const tabs = (
+    <RightPanelTabs
+      ref={ref}
+      mode={sheet ? "sheet" : "inline"}
+      open={panel.open}
+      {...(sheet ? { layoutControls } : { maximized })}
+      keybindings={keybindings}
+      getShortcutContext={getBotPageShortcutContext}
+      inlineSize={inlineSize}
+      surfaces={panel.surfaces}
+      environmentId={threadRef.environmentId}
+      activeSurfaceId={run.id}
+      pendingSurfaceIds={NO_PENDING_SURFACES}
+      previewSessions={NO_PREVIEW_SESSIONS}
+      desktopByTabId={NO_DESKTOP_STATE}
+      terminalLabelsById={NO_TERMINAL_LABELS}
+      onActivate={(surface) => useRightPanelStore.getState().activateSurface(threadRef, surface.id)}
+      onCloseSurface={(surface) => closeSurfaces([surface])}
+      onCloseSelectedSurfaces={closeSurfaces}
+      onCloseOtherSurfaces={(surface) =>
+        useRightPanelStore.getState().closeOtherSurfaces(threadRef, surface.id)
       }
-      ownsTitleBar={!sheet}
-    />
-  ) : null;
-  if (!sheet) {
-    return (
-      <PreviewPanelShell
-        workspaceArea
-        mode="inline"
-        open={open}
-        inlineSize={inlineSize}
-        workspaceFocusKey={`panel:${conversationKey(conversation)}`}
-      >
-        {body}
-      </PreviewPanelShell>
-    );
-  }
-  return (
-    <RightPanelSheet animationDurationMs={animated ? durationMs : 0} open={open} onClose={close}>
-      <PreviewPanelShell mode="sheet" inlineSize={inlineSize}>
-        {body}
-      </PreviewPanelShell>
-    </RightPanelSheet>
-  );
-}
-
-function BotRunPaneBody({
-  store,
-  conversation,
-  trailing,
-  ownsTitleBar,
-}: {
-  store: BotsStore | null;
-  conversation: ConversationRef;
-  trailing: ReactNode;
-  ownsTitleBar: boolean;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  const now = useNow();
-  const run = useBotRunPaneStore((s) => s.shown[conversationKey(conversation)]);
-  const back = () => useBotRunPaneStore.getState().setShown(conversation, null);
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div
-        className={cn(
-          "flex h-(--workspace-topbar-height) min-h-(--workspace-topbar-height) shrink-0 items-center gap-1.5 border-border/65 border-b ps-2 pe-3",
-          ownsTitleBar && isElectron && "drag-region wco:pe-(--workspace-native-controls-inset)",
-        )}
-      >
-        {run ? (
-          <SharedTooltipTrigger
-            label={<T>All runs</T>}
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={gt`All runs`}
-                onClick={back}
-                className="[-webkit-app-region:no-drag]"
-              >
-                <ArrowLeftIcon />
-              </Button>
-            }
-          />
-        ) : null}
-        <h2 className="flex min-w-0 flex-1 items-baseline gap-2 ps-1 text-sm">
-          <span className="min-w-0 truncate font-medium">{run ? run.name : <T>Runs</T>}</span>
-          {run?.startedAt ? (
-            <span className="shrink-0 text-muted-foreground text-xs">
-              {formatRelativeTimeLabel(run.startedAt, now, m)}
-            </span>
-          ) : null}
-        </h2>
-        <div className="flex items-center [-webkit-app-region:no-drag]">{trailing}</div>
-      </div>
+      onCloseSurfacesToRight={(surface) =>
+        useRightPanelStore.getState().closeSurfacesToRight(threadRef, surface.id)
+      }
+      onCloseAllSurfaces={() => useRightPanelStore.getState().closeAllSurfaces(threadRef)}
+      onMoveSurfaces={(surfaceIds, targetId) =>
+        useRightPanelStore.getState().moveSurfaces(threadRef, surfaceIds, targetId)
+      }
+      onCopyFilePath={() => undefined}
+      onAddBrowser={() => undefined}
+      onAddBrowserInProfile={() => undefined}
+      onAddTerminal={() => undefined}
+      onAddDiff={() => undefined}
+      onAddFiles={() => undefined}
+      onAddPullRequest={() => undefined}
+      onAddPullRequests={() => undefined}
+      onAddDevice={() => undefined}
+      browserAvailable={false}
+      terminalAvailable={false}
+      diffAvailable={false}
+      filesAvailable={false}
+      pullRequestAvailable={false}
+      pullRequestsAvailable={false}
+      deviceAvailable={false}
+    >
       <ScrollArea className="min-h-0 flex-1">
-        {run ? (
-          <RunTranscript store={store} botId={conversation.botId} sessionId={run.sessionId} />
-        ) : (
-          <AllRuns store={store} conversation={conversation} />
-        )}
+        <RunTranscript
+          key={run.id}
+          store={store}
+          botId={conversation.botId}
+          sessionId={run.sessionId}
+        />
       </ScrollArea>
-    </div>
+    </RightPanelTabs>
   );
-}
-
-function AllRuns({
-  store,
-  conversation,
-}: {
-  store: BotsStore | null;
-  conversation: ConversationRef;
-}) {
-  const activity = useBotActivity(store, conversation.botId, RUNS_LISTED);
-  if (activity.error !== null) {
-    return <p className="px-4 py-3 text-destructive-foreground text-sm">{activity.error}</p>;
-  }
-  if (activity.data === null) {
-    return (
-      <p className="px-4 py-3 text-muted-foreground text-sm">
-        <T>Loading…</T>
-      </p>
-    );
-  }
-  if (activity.data.runs.length === 0) {
-    return (
-      <p className="px-4 py-3 text-muted-foreground text-sm">
-        <T>This bot hasn't run on its own yet.</T>
-      </p>
-    );
-  }
+  if (!sheet) return tabs;
   return (
-    <div className="p-2">
-      <RunList
-        runs={activity.data.runs}
-        onOpen={(run: ShownRun) => openBotRun(conversation, run)}
-      />
-    </div>
+    <RightPanelSheet
+      animationDurationMs={panel.animationDurationMs}
+      open={panel.open}
+      onClose={() => useRightPanelStore.getState().close(threadRef)}
+    >
+      {tabs}
+    </RightPanelSheet>
   );
 }

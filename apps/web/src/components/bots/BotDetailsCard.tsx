@@ -1,23 +1,25 @@
 import type { Bot, ConversationContext } from "@garage/protocol";
 import { T, useGT } from "gt-react";
-import { ListIcon, SettingsIcon } from "lucide-react";
+import { SettingsIcon } from "lucide-react";
 import { useState } from "react";
 
-import { conversationKey, type ConversationRef, type ShownModel } from "~/bots/botsModel";
+import type { ConversationRef, ShownModel } from "~/bots/botsModel";
 import type { BotsStore } from "~/bots/botsStore";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { formatContextWindowTokens } from "~/lib/contextWindow";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
 import { UsageRow } from "../chat/ThreadDetailsUsage";
 import { ThreadDetailsSection } from "../chat/ThreadDetailsSection";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { BotAvatar } from "./BotAvatar";
-import { botThreadRef, openBotRun, useBotRunPaneStore } from "./botRunPane";
+import { botThreadRef, openBotRun } from "./botRunPane";
 import { BotSettingsDialog } from "./BotSettingsDialog";
 import { CronJobList, RunList, useBotActivity, WatcherList } from "./BotRuns";
 
-const RUNS_SHOWN = { full: 6, compact: 3 } as const;
+// The full card scrolls the list, as Tasks does; the compact card keeps to the newest few.
+const RUNS_LISTED = 30;
+const RUNS_COMPACT = 3;
 
 /** What the bot page's Thread Details card shows, at the density the card picks. */
 export function BotDetailsCard({
@@ -37,14 +39,11 @@ export function BotDetailsCard({
 }) {
   const gt = useGT();
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const activity = useBotActivity(store, bot.id, RUNS_SHOWN.full);
-  const shownSession = useBotRunPaneStore(
-    (s) => s.shown[conversationKey(conversation)]?.sessionId ?? null,
-  );
-  const showAllRuns = () => {
-    useBotRunPaneStore.getState().setShown(conversation, null);
-    useRightPanelStore.getState().show(botThreadRef(conversation));
-  };
+  const activity = useBotActivity(store, bot.id, RUNS_LISTED);
+  const shownSession = useRightPanelStore((s) => {
+    const surface = selectActiveRightPanelSurface(s.byThreadKey, botThreadRef(conversation));
+    return surface?.kind === "bot-run" ? surface.sessionId : null;
+  });
   const runs = activity.data?.runs ?? [];
   const jobs = activity.data?.jobs ?? [];
   const watchers = activity.data?.watchers ?? [];
@@ -77,32 +76,15 @@ export function BotDetailsCard({
         </div>
       </ThreadDetailsSection>
       {density !== "essential" ? (
-        <ThreadDetailsSection
-          headingId="bot-details-runs"
-          title={gt`Recent runs`}
-          actions={
-            <SharedTooltipTrigger
-              label={<T>All runs</T>}
-              render={
-                <ThreadDetailsControl
-                  size="icon-xs"
-                  variant="ghost"
-                  part="icon"
-                  aria-label={gt`All runs`}
-                  onClick={showAllRuns}
-                >
-                  <ListIcon className="size-3.5" />
-                </ThreadDetailsControl>
-              }
-            />
-          }
-        >
+        <ThreadDetailsSection headingId="bot-details-runs" title={gt`Runs`}>
           {runs.length > 0 ? (
-            <RunList
-              runs={runs.slice(0, RUNS_SHOWN[density])}
-              activeSessionId={shownSession}
-              onOpen={(run) => openBotRun(conversation, run)}
-            />
+            <div className={density === "full" ? "max-h-48 overflow-y-auto" : undefined}>
+              <RunList
+                runs={density === "full" ? runs : runs.slice(0, RUNS_COMPACT)}
+                activeSessionId={shownSession}
+                onOpen={(run) => openBotRun(conversation, run)}
+              />
+            </div>
           ) : null}
           {/* Kept last: the card treats a section whose last child is empty as empty. */}
           <p className="px-2.5 py-1 text-2xs text-muted-foreground empty:hidden">

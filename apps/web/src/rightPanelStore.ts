@@ -35,6 +35,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "bot-run",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -124,6 +125,14 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
+    }
+  /** A garage bot's scheduled or webhook run, opened beside one of its conversations. */
+  | {
+      id: `bot-run:${string}`;
+      kind: "bot-run";
+      botId: string;
+      sessionId: string;
+      title: string;
     };
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
@@ -210,7 +219,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "bot-run"
     >,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
@@ -259,6 +275,11 @@ interface RightPanelStoreState {
   openWorkflowRun: (
     ref: ScopedThreadRef,
     target: { environmentId: string; runId: string; title: string },
+  ) => void;
+  /** Opens a bot run as a tab beside the run tabs already open, and shows the panel. */
+  openBotRun: (
+    ref: ScopedThreadRef,
+    target: { botId: string; sessionId: string; title: string },
   ) => void;
   setPullRequestDetailTab: (
     ref: ScopedThreadRef,
@@ -340,6 +361,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "bot-run"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -1235,6 +1257,16 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             };
           }),
         ),
+      openBotRun: (ref, target) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) =>
+            upsertSurface(current, {
+              id: `bot-run:${target.botId}:${target.sessionId}`,
+              kind: "bot-run",
+              ...target,
+            }),
+          ),
+        ),
       setPullRequestDetailTab: (ref, surfaceId, detailTab) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);
@@ -1776,6 +1808,8 @@ useRightPanelStore.subscribe((next, previous) => {
     for (const surface of closedInOrder.map(withoutReveal)) {
       if (
         surface.kind === "terminal" ||
+        // Reopening routes only to threads and T3's own pages, never to a bot conversation.
+        surface.kind === "bot-run" ||
         (surface.kind === "preview" && surface.resourceId !== null)
       )
         continue;

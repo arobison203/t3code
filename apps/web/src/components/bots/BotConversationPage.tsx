@@ -2,19 +2,21 @@ import type { Conversation } from "@garage/protocol";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { BotIcon, ChevronDownIcon, SquarePenIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useStore } from "zustand";
 
 import { conversationKey } from "~/bots/botsModel";
+import { useAtomValue } from "@effect/atom-react";
 import { useBotsConnectionSettings } from "~/bots/botsSettings";
 import { useBotsSnapshot, useBotsStore } from "~/bots/botsStore";
 import { isElectron } from "~/env";
 import { useRightPanelSheetLayout } from "~/hooks/useRightPanelSheetLayout";
-import {
-  selectThreadPanelOpen,
-  selectThreadRightPanelState,
-  useRightPanelStore,
-} from "~/rightPanelStore";
+import { isCommandPaletteOpen } from "~/commandPaletteBus";
+import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
+import { selectThreadPanelOpen, useRightPanelStore } from "~/rightPanelStore";
+import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
+import { primaryServerKeybindingsAtom } from "~/state/server";
+import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { textDirection } from "~/textDirection";
 import {
@@ -23,7 +25,13 @@ import {
   selectCanvasMeasurements,
 } from "../chat/canvasStore";
 import { ChatCanvas } from "../chat/ChatCanvas";
-import { PanelLayoutControls } from "../chat/PanelLayoutControls";
+import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "../chat/composerFocusRedirect";
+import {
+  PanelLayoutControls,
+  ThreadPanelHeaderControl,
+  WorkspaceTitlebarControls,
+  type PanelLayoutControlsProps,
+} from "../chat/PanelLayoutControls";
 import { ThreadDetailsCard } from "../chat/ThreadDetailsCard";
 import { PageEmptyState } from "../PageEmptyState";
 import { Button } from "../ui/button";
@@ -51,7 +59,8 @@ import { BotConversationMenu } from "./BotConversationMenu";
 import { BotConversationView } from "./BotConversationView";
 import { BotDetailsCard } from "./BotDetailsCard";
 import { botThreadRef } from "./botRunPane";
-import { BotRunPane } from "./BotRunPane";
+import { BotRunPane, getBotPageShortcutContext, useBotRunPanel } from "./BotRunPane";
+import type { RightPanelTabsHandle } from "../RightPanelTabs";
 import { BotsSettingsMenu } from "./BotsSettingsMenu";
 import { useOpenBotConversation } from "./useOpenBotConversation";
 
@@ -108,17 +117,24 @@ export function BotConversationPage({
       void store?.loadContext({ botId, conversationId }).catch(() => undefined);
   }, [store, connected, isNew, botId, conversationId]);
 
-  // The details card and the run pane, as a thread's are, kept per conversation.
+  // The details card and the right panel, as a thread's are, kept per conversation.
   const [canvasStore] = useState(createChatCanvasStore);
   const [detailsHandle] = useState(PopoverCreateHandle);
   const headerRef = useRef<HTMLDivElement | null>(null);
   const [layoutElement, setLayoutElement] = useState<HTMLDivElement | null>(null);
   const [composerOverlay, setComposerOverlay] = useState<HTMLElement | null>(null);
   const sheet = useRightPanelSheetLayout();
-  const paneOpen = useRightPanelStore(
-    (s) => selectThreadRightPanelState(s.byThreadKey, threadRef).isOpen,
-  );
-  const paneInline = settings !== null && paneOpen && !sheet;
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const panel = useBotRunPanel(ref);
+  const paneOpen = settings !== null && panel.open && panel.available;
+  const paneInline = paneOpen && !sheet;
+  // Controls sit over the inline panel's tab bar while it is on screen, closing included.
+  const controlsAtRoot = settings !== null && panel.present && !sheet;
+  const controlsInSheet = settings !== null && panel.present && sheet && panel.open;
+  const [maximizedState, setMaximized] = useState(false);
+  const maximized = paneInline && maximizedState;
+  if (!paneInline && maximizedState) setMaximized(false);
+  const tabsRef = useRef<RightPanelTabsHandle>(null);
   const detailsInlineOpen = useRightPanelStore((s) =>
     selectThreadPanelOpen(s.threadPanelVisibilityByThreadKey, threadRef, "inline"),
   );
@@ -136,28 +152,75 @@ export function BotConversationPage({
   const detailsOpen = useRightPanelStore((s) =>
     selectThreadPanelOpen(s.threadPanelVisibilityByThreadKey, threadRef, detailsPresentation),
   );
+  const toggleThreadPanel = () =>
+    useRightPanelStore.getState().toggleThreadPanel(threadRef, detailsPresentation);
+  const toggleRightPanel = () => {
+    if (paneOpen || panel.available) useRightPanelStore.getState().toggleVisibility(threadRef);
+  };
+  const toggleMaximized = () => {
+    if (paneInline) setMaximized((value) => !value);
+  };
+  const controlProps = {
+    showTerminalControl: false,
+    terminalAvailable: false,
+    terminalOpen: false,
+    terminalShortcutLabel: null,
+    threadPanelOpen: detailsOpen,
+    threadPanelPresentation: detailsPresentation,
+    threadPanelPopoverHandle: detailsHandle,
+    threadPanelShortcutLabel: shortcutLabelForCommand(keybindings, "threadPanel.toggle"),
+    onToggleThreadPanel: toggleThreadPanel,
+    rightPanelAvailable: panel.available,
+    rightPanelOpen: paneOpen,
+    rightPanelShortcutLabel: shortcutLabelForCommand(keybindings, "rightPanel.toggle"),
+    onToggleTerminal: () => undefined,
+    onToggleRightPanel: toggleRightPanel,
+  } satisfies PanelLayoutControlsProps;
   const layoutControls = (
-    <PanelLayoutControls
-      // The card can't sit beside the chat while the pane takes the room, as in threads.
-      showThreadPanelControl={settings !== null && !paneInline}
-      showTerminalControl={false}
-      terminalAvailable={false}
-      terminalOpen={false}
-      terminalShortcutLabel={null}
-      threadPanelOpen={detailsOpen}
-      threadPanelPresentation={detailsPresentation}
-      threadPanelPopoverHandle={detailsHandle}
-      threadPanelShortcutLabel={null}
-      onToggleThreadPanel={() =>
-        useRightPanelStore.getState().toggleThreadPanel(threadRef, detailsPresentation)
-      }
-      rightPanelAvailable={settings !== null}
-      rightPanelOpen={paneOpen}
-      rightPanelShortcutLabel={null}
-      onToggleTerminal={() => undefined}
-      onToggleRightPanel={() => useRightPanelStore.getState().toggleVisibility(threadRef)}
-    />
+    <PanelLayoutControls {...controlProps} showThreadPanelControl={settings !== null} />
   );
+
+  const onShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || isCommandPaletteOpen() || settings === null) return;
+    const command = resolveShortcutCommand(event, keybindings, {
+      context: getBotPageShortcutContext(),
+    });
+    if (isRightPanelShortcutBlockedByContextMenu(command)) return;
+    if (
+      (command === "rightPanel.close" || command === "rightPanel.toggle") &&
+      document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
+    )
+      return;
+    const run =
+      command === "rightPanel.close"
+        ? paneOpen
+          ? () => {
+              if (tabsRef.current?.closeSelectedTabs()) return;
+              const active = panel.run;
+              if (active) useRightPanelStore.getState().closeSurfaces(threadRef, [active.id]);
+            }
+          : null
+        : command === "rightPanel.toggle"
+          ? panel.available || paneOpen
+            ? toggleRightPanel
+            : null
+          : command === "rightPanel.toggleMaximized"
+            ? paneInline
+              ? toggleMaximized
+              : null
+            : command === "threadPanel.toggle"
+              ? toggleThreadPanel
+              : null;
+    if (run === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) run();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- document keydown listener for the panel shortcuts, as the Pull Requests page has
+  useEffect(() => {
+    document.addEventListener("keydown", onShortcut);
+    return () => document.removeEventListener("keydown", onShortcut);
+  }, []);
   const botName = bot?.name ?? botId;
   const conversations = useBotsSnapshot(store, (s) => s.conversations[botId]) ?? NO_CONVERSATIONS;
   const current = conversations.find((c) => c.id === conversationId);
@@ -178,9 +241,28 @@ export function BotConversationPage({
         ref={setLayoutElement}
         className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
       >
+        {controlsAtRoot ? (
+          <WorkspaceTitlebarControls
+            showMaximizeControl
+            rightPanelOpen={paneOpen}
+            animationsActive={panel.animationDurationMs > 0}
+            maximized={maximized}
+            onToggleMaximized={toggleMaximized}
+            maximizeShortcutLabel={shortcutLabelForCommand(
+              keybindings,
+              "rightPanel.toggleMaximized",
+            )}
+          >
+            <PanelLayoutControls {...controlProps} showThreadPanelControl={!paneInline} />
+          </WorkspaceTitlebarControls>
+        ) : null}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
           <div ref={headerRef} className="shrink-0">
-            <WorkspacePageHeader electron={isElectron} className="relative bg-background">
+            <WorkspacePageHeader
+              electron={isElectron}
+              // Leaves room for the details toggle that stays on the header while the panel is open.
+              className={cn("relative bg-background", paneInline && "pr-13")}
+            >
               <WorkspaceBreadcrumb ariaLabel={gt`Conversation breadcrumb`} className="flex-1">
                 <WorkspaceBreadcrumbItem className="shrink">
                   <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-muted-foreground">
@@ -278,7 +360,8 @@ export function BotConversationPage({
                 />
               ) : null}
               <BotsSettingsMenu variant="ghost" />
-              {paneInline ? null : (
+              {paneInline ? <ThreadPanelHeaderControl {...controlProps} /> : null}
+              {controlsAtRoot || controlsInSheet ? null : (
                 <div
                   className="flex items-center [-webkit-app-region:no-drag]"
                   data-workspace-titlebar-controls
@@ -332,9 +415,12 @@ export function BotConversationPage({
         </div>
         {settings ? (
           <BotRunPane
+            ref={tabsRef}
             store={store}
             conversation={ref}
+            panel={panel}
             sheet={sheet}
+            maximized={maximized}
             workspaceLayoutElement={layoutElement}
             layoutControls={layoutControls}
           />
