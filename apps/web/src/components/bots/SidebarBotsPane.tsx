@@ -19,8 +19,10 @@ import {
   BellIcon,
   BellOffIcon,
   BotIcon,
+  ChevronDownIcon,
   CircleDashedIcon,
   EllipsisIcon,
+  FolderIcon,
   FolderInputIcon,
   FolderPlusIcon,
   MessageCircleQuestionIcon,
@@ -53,6 +55,7 @@ import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn, randomUUID } from "~/lib/utils";
 import { formatRelativeTime } from "~/timestampFormat";
 import { markdownPlainText } from "../chat/timelineMinimapItems";
+import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
 import { draftPenClassName, draftSurfaceClassName } from "../sidebar/SidebarThreadRow";
 import { Button } from "../ui/button";
 import {
@@ -78,24 +81,40 @@ const COLLAPSED_KEY = "garage:collapsed-departments:v1";
 const CollapsedIds = Schema.Array(Schema.String);
 const NO_BOTS: ReadonlyArray<Bot> = [];
 const GAP_ID = "gap";
+// T3's look for a thread moving into a project folder.
+const DROP_TARGET_CLASS = "bg-sidebar-row-hover ring-1 ring-inset ring-primary/70";
 
 type Row =
   | { readonly kind: "department"; readonly id: string; readonly section: BotSection }
+  | { readonly kind: "empty"; readonly id: string; readonly section: BotSection }
   | { readonly kind: "gap"; readonly id: typeof GAP_ID }
   | { readonly kind: "bot"; readonly id: string; readonly bot: Bot };
 
 const botRowId = (botId: string) => `bot:${botId}`;
 const departmentRowId = (departmentId: string) => `department:${departmentId}`;
 
-/** The rows top to bottom: each department's header and, unless it's collapsed, its bots; then the rest. */
-function rowsOf(sections: ReadonlyArray<BotSection>, collapsed: ReadonlySet<string>): Row[] {
+/**
+ * The rows top to bottom: each department's header and, unless it's collapsed, its bots, or a
+ * row to drop the first one on; then the rest under their own header.
+ */
+function rowsOf(
+  sections: ReadonlyArray<BotSection>,
+  collapsed: ReadonlySet<string>,
+  movingBot: boolean,
+): Row[] {
   const rows: Row[] = [];
   for (const section of sections) {
     if (section.id === null) {
-      if (sections.length > 1) rows.push({ kind: "gap", id: GAP_ID });
+      // Its header shows over bots outside every department, and as a place to drop one there.
+      if (sections.length > 1 && (section.bots.length > 0 || movingBot)) {
+        rows.push({ kind: "gap", id: GAP_ID });
+      }
     } else {
       rows.push({ kind: "department", id: departmentRowId(section.id), section });
       if (collapsed.has(section.id)) continue;
+      if (section.bots.length === 0) {
+        rows.push({ kind: "empty", id: `empty:${section.id}`, section });
+      }
     }
     for (const bot of section.bots) rows.push({ kind: "bot", id: botRowId(bot.id), bot });
   }
@@ -139,7 +158,7 @@ function layoutAfterDrop(
   }
   if (active.kind !== "bot") return null;
   const botId = active.bot.id;
-  if (over.kind === "department") {
+  if (over.kind === "department" || over.kind === "empty") {
     return moveBot(sections, botId, over.section.id, over.section.bots[0]?.id ?? null);
   }
   if (over.kind === "gap") {
@@ -185,34 +204,32 @@ export function SidebarBotsPane() {
     setRenaming(id);
   };
 
+  // Laid out as the Threads side's search row, so the two sides line up when they sit together.
   const header = (
-    <div className="flex h-8 shrink-0 items-center gap-2 px-(--sidebar-content-inset) text-sidebar-muted-foreground text-xs font-medium">
-      <span className="min-w-0 truncate ps-2">
-        <T>Bots</T>
-      </span>
-      <span aria-hidden className="h-px min-w-2 flex-1 bg-sidebar-border/50" />
-      {settings && connection.status !== "open" && connection.status !== "refused" ? (
-        <span className="text-2xs">
-          {connection.status === "reconnecting" ? <T>Reconnecting…</T> : <T>Connecting…</T>}
+    <div className="flex shrink-0 items-center gap-1 p-(--sidebar-content-inset)">
+      <div className="flex h-8 min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground">
+        <BotIcon aria-hidden className="size-4 shrink-0 text-(--sidebar-icon-color)" />
+        <span className="min-w-0 truncate">
+          <T>Bots</T>
         </span>
-      ) : null}
-      {settings ? (
-        <SharedTooltipTrigger
-          label={gt`New department`}
-          render={
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={gt`New department`}
-              disabled={!connected || !layout}
-              onClick={addNew}
-            >
-              <FolderPlusIcon />
-            </Button>
-          }
-        />
-      ) : null}
-      <BotsSettingsMenu variant="ghost-muted" />
+        {settings && connection.status !== "open" && connection.status !== "refused" ? (
+          <span className="truncate text-xs font-normal">
+            {connection.status === "reconnecting" ? <T>Reconnecting…</T> : <T>Connecting…</T>}
+          </span>
+        ) : null}
+      </div>
+      <div className="flex shrink-0 items-center">
+        {settings ? (
+          <SidebarHeaderIconButton
+            label={gt`New department`}
+            disabled={!connected || !layout}
+            onClick={addNew}
+          >
+            <FolderPlusIcon />
+          </SidebarHeaderIconButton>
+        ) : null}
+        <BotsSettingsMenu variant="sidebar" />
+      </div>
     </div>
   );
 
@@ -304,6 +321,7 @@ function BotList(props: {
   const rows = rowsOf(
     sections,
     dragging?.kind === "department" ? new Set(layout.departments.map((d) => d.id)) : collapsed,
+    dragging?.kind === "bot",
   );
   const toggle = (id: string) =>
     setCollapsedIds((current) =>
@@ -321,10 +339,12 @@ function BotList(props: {
     const row = rows.find((r) => r.id === id);
     return row?.kind === "bot"
       ? row.bot.name
-      : row?.kind === "department"
+      : row?.kind === "department" || row?.kind === "empty"
         ? (row.section.name ?? "")
         : gt`No department`;
   };
+  // A bot over a header or an empty department goes into it, so the target lights up whole.
+  const dropsInto = dragging?.kind === "bot";
 
   return (
     <DndContext
@@ -391,12 +411,38 @@ function BotList(props: {
                 }}
                 first={layout.departments[0]?.id === row.section.id}
                 last={layout.departments.at(-1)?.id === row.section.id}
+                dropsInto={dropsInto}
               />
+            ) : row.kind === "empty" ? (
+              <SortableRow key={row.id} id={row.id} draggable={false} dropsInto={dropsInto}>
+                {({ over }) => (
+                  <div
+                    className={cn(
+                      "flex h-8 items-center rounded-(--control-radius) px-(--sidebar-row-content-inset) text-xs text-sidebar-muted-foreground",
+                      over && DROP_TARGET_CLASS,
+                    )}
+                  >
+                    <T>No bots yet. Drag one here.</T>
+                  </div>
+                )}
+              </SortableRow>
             ) : (
-              <SortableRow key={row.id} id={row.id} draggable={false}>
-                {() => (
-                  <div className="flex h-4 items-center px-2" aria-hidden>
-                    <span className="h-px flex-1 bg-sidebar-border/60" />
+              <SortableRow
+                key={row.id}
+                id={row.id}
+                draggable={false}
+                dropsInto={dropsInto}
+                className="mt-2"
+              >
+                {({ over }) => (
+                  <div
+                    className={cn(
+                      "flex h-8 items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-sm font-medium text-sidebar-muted-foreground",
+                      over && DROP_TARGET_CLASS,
+                    )}
+                  >
+                    <FolderIcon aria-hidden className="size-4 shrink-0 opacity-60" />
+                    <T>No department</T>
                   </div>
                 )}
               </SortableRow>
@@ -419,18 +465,31 @@ function BotList(props: {
   );
 }
 
-/** A row that can be dragged, or only dropped on, with a line where it would land. */
+/**
+ * A row that can be dragged, or only dropped on, with a line where it would land. A row that
+ * `dropsInto` takes the dragged row inside it instead, so it says so by lighting up.
+ */
 function SortableRow(props: {
   id: string;
   draggable: boolean;
-  children: (drag: { readonly handle: object; readonly dragging: boolean }) => ReactNode;
+  dropsInto?: boolean;
+  className?: string;
+  children: (drag: {
+    readonly handle: object;
+    readonly dragging: boolean;
+    readonly over: boolean;
+  }) => ReactNode;
 }) {
   const { attributes, listeners, setNodeRef, isDragging, isOver, index, activeIndex } = useSortable(
     { id: props.id, disabled: { draggable: !props.draggable, droppable: false } },
   );
+  const into = isOver && !isDragging && props.dropsInto === true;
   return (
-    <li ref={setNodeRef} className={cn("relative list-none", isDragging && "opacity-50")}>
-      {isOver && !isDragging ? (
+    <li
+      ref={setNodeRef}
+      className={cn("relative list-none", isDragging && "opacity-50", props.className)}
+    >
+      {isOver && !isDragging && !into ? (
         <div
           aria-hidden
           className={cn(
@@ -439,7 +498,11 @@ function SortableRow(props: {
           )}
         />
       ) : null}
-      {props.children({ handle: { ...attributes, ...listeners }, dragging: isDragging })}
+      {props.children({
+        handle: { ...attributes, ...listeners },
+        dragging: isDragging,
+        over: into,
+      })}
     </li>
   );
 }
@@ -457,52 +520,81 @@ function DepartmentHeader(props: {
   onMove: (step: -1 | 1) => void;
   first: boolean;
   last: boolean;
+  dropsInto: boolean;
 }) {
   const gt = useGT();
   const { section } = props;
   // A collapsed department still says it has unread replies.
   const unread = section.bots.reduce((sum, bot) => sum + bot.unreadCount, 0);
+  // Laid out as T3's project folder row: icon, name, a count while closed, then the chevron.
   return (
-    <SortableRow id={props.rowId} draggable={props.canEdit && !props.renaming}>
-      {({ handle }) =>
+    <SortableRow
+      id={props.rowId}
+      draggable={props.canEdit && !props.renaming}
+      dropsInto={props.dropsInto}
+      className="mt-2 first:mt-0"
+    >
+      {({ handle, over }) =>
         props.renaming ? (
-          <input
-            autoFocus
-            defaultValue={section.name ?? ""}
-            maxLength={64}
-            aria-label={gt`Department name`}
-            className="h-8 w-full rounded-md bg-sidebar-row-hover px-2 text-xs font-medium text-sidebar-foreground outline-none ring-1 ring-ring"
-            onFocus={(event) => event.currentTarget.select()}
-            onBlur={(event) => props.onRename(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") event.currentTarget.blur();
-              if (event.key === "Escape") {
-                event.currentTarget.value = section.name ?? "";
-                event.currentTarget.blur();
-              }
-            }}
-          />
+          <div className="flex h-8 items-center gap-2.5 px-(--sidebar-row-content-inset)">
+            <FolderIcon aria-hidden className="size-4 shrink-0 text-sidebar-muted-foreground" />
+            <input
+              autoFocus
+              defaultValue={section.name ?? ""}
+              maxLength={64}
+              dir="auto"
+              aria-label={gt`Department name`}
+              className="min-w-0 flex-1 rounded-sm bg-card px-1 text-sm font-medium text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground"
+              onFocus={(event) => event.currentTarget.select()}
+              onBlur={(event) => props.onRename(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") event.currentTarget.blur();
+                if (event.key === "Escape") {
+                  event.currentTarget.value = section.name ?? "";
+                  event.currentTarget.blur();
+                }
+              }}
+            />
+          </div>
         ) : (
-          <div className="group/department relative flex items-center">
+          <div className="group/department relative">
             <button
               type="button"
               {...handle}
               aria-expanded={props.expanded}
-              className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-sidebar-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+              className={cn(
+                "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                over && DROP_TARGET_CLASS,
+              )}
               onClick={props.onToggle}
               onDoubleClick={props.canEdit ? props.onStartRename : undefined}
             >
-              <span className="min-w-0 truncate">{section.name}</span>
-              {!props.expanded && unread > 0 ? (
-                <span className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 font-medium text-2xs text-primary-foreground tabular-nums">
+              <FolderIcon aria-hidden className="size-4 shrink-0 text-sidebar-muted-foreground" />
+              <span
+                className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90"
+                dir="auto"
+              >
+                {section.name}
+              </span>
+              {props.expanded ? null : unread > 0 ? (
+                <span className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 font-medium text-2xs text-primary-foreground tabular-nums group-hover/department:invisible">
                   {unread > 99 ? "99+" : unread}
                 </span>
-              ) : null}
-              <span aria-hidden className="h-px min-w-2 flex-1 bg-sidebar-border/50" />
-              <span className="size-5 shrink-0" />
+              ) : (
+                <span className="shrink-0 text-xs tabular-nums text-sidebar-muted-foreground group-hover/department:invisible">
+                  {section.bots.length}
+                </span>
+              )}
+              <ChevronDownIcon
+                aria-hidden
+                className={cn(
+                  "size-3 shrink-0 text-sidebar-muted-foreground transition-transform",
+                  !props.expanded && "-rotate-90",
+                )}
+              />
             </button>
             {props.canEdit ? (
-              <span className="absolute inset-y-0 right-0 flex items-center pe-1 opacity-0 has-[:focus-visible]:opacity-100 group-hover/department:opacity-100 has-[[data-popup-open]]:opacity-100">
+              <span className="absolute inset-y-0 right-6 flex items-center opacity-0 has-[:focus-visible]:opacity-100 group-hover/department:opacity-100 has-[[data-popup-open]]:opacity-100">
                 <Menu>
                   <MenuTrigger
                     render={

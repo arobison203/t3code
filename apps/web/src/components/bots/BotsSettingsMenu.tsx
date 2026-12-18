@@ -6,12 +6,14 @@ import { useBotsSnapshot, useBotsStore } from "~/bots/botsStore";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SidebarMenuButton } from "../ui/sidebar";
 import { BotsConnectionDialog } from "./BotsConnectionDialog";
 import { BotsNotificationsDialog } from "./BotsNotificationsDialog";
 import { NewBotDialog } from "./NewBotDialog";
 
 /** The Bots gear: a new bot, notification rules and the gateway connection. */
-export function BotsSettingsMenu({ variant }: { variant: "ghost" | "ghost-muted" }) {
+/** `sidebar` sizes the trigger as the sidebar header's other icon buttons. */
+export function BotsSettingsMenu({ variant }: { variant: "ghost" | "sidebar" }) {
   const gt = useGT();
   const store = useBotsStore();
   const connected = useBotsSnapshot(store, (s) => s.connection.status === "open");
@@ -27,7 +29,17 @@ export function BotsSettingsMenu({ variant }: { variant: "ghost" | "ghost-muted"
           label={gt`Bots settings`}
           render={
             <MenuTrigger
-              render={<Button size="icon-xs" variant={variant} aria-label={gt`Bots settings`} />}
+              render={
+                variant === "sidebar" ? (
+                  <SidebarMenuButton
+                    size="icon"
+                    aria-label={gt`Bots settings`}
+                    className="size-7 shrink-0"
+                  />
+                ) : (
+                  <Button size="icon-xs" variant="ghost" aria-label={gt`Bots settings`} />
+                )
+              }
             />
           }
         >
