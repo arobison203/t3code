@@ -29,7 +29,7 @@ import type { OpenableRun } from "./botRunPane";
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Now, to the minute, so relative times stay current without rendering every second. */
-export function useNow() {
+function useNow() {
   return Date.parse(`${useNowMinute()}:00.000Z`);
 }
 

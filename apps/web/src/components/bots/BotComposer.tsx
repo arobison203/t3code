@@ -265,6 +265,9 @@ export function BotComposer({
                               },
                           url: entry.url,
                         }))}
+                        // Both serve voice notes only, which a staged bot file never is.
+                        environmentId={BOTS_ENVIRONMENT_ID}
+                        onOpen={() => {}}
                         onRemove={removeFile}
                       />
                     ) : null}
