@@ -42,7 +42,7 @@ export function arrangeBots(
 }
 
 /** The layout the sections show, so a move saves every bot where it is now. */
-export function layoutOf(sections: ReadonlyArray<BotSection>): DepartmentLayout {
+function layoutOf(sections: ReadonlyArray<BotSection>): DepartmentLayout {
   return {
     departments: sections.flatMap((s) =>
       s.id === null ? [] : [{ id: s.id, name: s.name ?? "", bots: s.bots.map((b) => b.id) }],

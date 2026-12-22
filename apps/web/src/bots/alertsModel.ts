@@ -6,9 +6,9 @@ import {
   type AlertType,
   type Notify,
 } from "@garage/protocol";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /** An `alert` event. Before `alerts.list` answers there is no list; its answer will carry the alert. */
 export function upsertAlert(
@@ -56,7 +56,7 @@ export function normalizeAlertRule(rule: AlertRuleDraft): AlertRule {
 export const isSilentRule = (rule: Notify) => rule.sound === null && !rule.desktop && !rule.badge;
 
 /** What a type does, as the end of "Ring when bots · hermes-state · fails". */
-export function alertTypeVerb(type: AlertType, resolve: MessageResolver = m): string {
+export function alertTypeVerb(type: AlertType, resolve: MessageResolver = mSource): string {
   switch (type) {
     case "unit-failed":
       return resolve(msg({ context: "a systemd unit, in a rule sentence" })`fails`);
@@ -82,7 +82,7 @@ const isAlertType = (type: string): type is AlertType =>
  * "Ring when bots · hermes-state · fails, sound Klaxon", or "Never ring when …" for a silent rule.
  * Omitted fields read "any host" and "anything"; a glob type shows as typed.
  */
-export function alertRuleSentence(rule: AlertRule, resolve: MessageResolver = m): string {
+export function alertRuleSentence(rule: AlertRule, resolve: MessageResolver = mSource): string {
   const host = rule.host ?? resolve(msg({ context: "an alert rule's host, omitted" })`any host`);
   const subject =
     rule.subject ?? resolve(msg({ context: "an alert rule's subject, omitted" })`anything`);
