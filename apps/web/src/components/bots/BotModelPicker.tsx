@@ -3,8 +3,8 @@ import {
   isProviderDriverKind,
   ProviderDriverKind,
   ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import { type ServerProvider } from "@t3tools/contracts/server";
 import { useGT } from "gt-react";
 
 import type { ProviderInstanceEntry } from "~/providerInstances";

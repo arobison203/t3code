@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
 import { homelabRows } from "~/bots/alertsModel";
 import { useBotsSnapshot, type BotsStore } from "~/bots/botsStore";
 import { cn } from "~/lib/utils";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 // paddock reports in about every 60 s and sends nothing when it stops, so the dot re-checks on a timer.
@@ -35,7 +35,7 @@ function usePaddockLight(store: BotsStore | null): { light: PaddockLight; label:
       : light === "red"
         ? gt`Homelab: ${{ count: problems }} open`
         : paddock?.lastSeenAt
-          ? gt`Homelab: paddock last heard ${{ ago: formatRelativeTimeLabel(paddock.lastSeenAt, now, resolve) }}`
+          ? gt`Homelab: paddock last heard ${{ ago: formatRelativeTimeLabel(paddock.lastSeenAt, resolve, now) }}`
           : gt`Homelab: never heard from paddock`;
   return { light, label };
 }

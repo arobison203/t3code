@@ -7,7 +7,7 @@ import { homelabRows } from "~/bots/alertsModel";
 import { startAlertNotifications } from "~/bots/alertsNotifications";
 import { useBotsSnapshot, useBotsStore } from "~/bots/botsStore";
 import { cn } from "~/lib/utils";
-import { formatRelativeTime } from "~/timestampFormat";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { useOpenHomelab } from "./useOpenBotConversation";
 
 const RECHECK_MS = 30_000;
@@ -43,11 +43,7 @@ export function HomelabStrip() {
   if (!store || !available) return null;
 
   const light = paddockLight(paddock, alerts, rules, now);
-  const ago = (iso: string) => {
-    const parts = formatRelativeTime(iso, now, resolve);
-    if (!parts) return "";
-    return parts.suffix === null ? resolve(msg({ context: "relative time" })`now`) : parts.value;
-  };
+  const ago = (iso: string) => formatCompactRelativeTime(iso, resolve, now);
 
   const rows = homelabRows(alerts, rules);
   const problems = rows.filter((r) => r.tone !== "progress").length;

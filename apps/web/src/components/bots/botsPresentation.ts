@@ -7,13 +7,11 @@ import type {
 } from "@garage/protocol";
 import type { ThreadPendingUserInput } from "@t3tools/client-runtime/state/thread-requests";
 import type { PendingUserInputAnswer } from "@t3tools/client-runtime/state/pending-user-input";
+import { MessageId, RunId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import {
-  MessageId,
-  RunId,
-  RuntimeRequestId,
   type ProviderApprovalDecision,
   type ProviderApprovalOption,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
 import { msg } from "gt-react";
 
 import type { ShownMessage } from "~/bots/botsModel";

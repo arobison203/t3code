@@ -36,6 +36,7 @@ const NO_APPROVALS: ReadonlyArray<ShownApproval> = [];
 const NO_QUESTIONS: ReadonlyArray<ShownQuestion> = [];
 const NO_TURN_DIFFS: ReadonlyArray<never> = [];
 const NO_RUNS: ReadonlyArray<never> = [];
+const NO_ROWS: ReadonlyArray<never> = [];
 const ignore = () => {};
 
 function useReportFailure() {
@@ -200,7 +201,9 @@ export function BotConversationView({
     routeThreadKey: threadKey,
     activeThreadKey: threadKey,
     isServerThread: false,
-    serverProjection: null,
+    detailLoaded: false,
+    conversationRows: NO_ROWS,
+    workRows: NO_ROWS,
     threadStatus: "live",
     activeActivityRun: null,
     activeRunningTurnId: null,

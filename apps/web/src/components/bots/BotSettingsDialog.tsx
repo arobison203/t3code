@@ -6,7 +6,7 @@ import type {
   Params,
   SkillOffer,
 } from "@garage/protocol";
-import { isProviderDriverKind } from "@t3tools/contracts";
+import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { T, useGT, Var } from "gt-react";
 import { ImageIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
