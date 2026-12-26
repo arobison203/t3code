@@ -17,7 +17,7 @@ import { isElectron } from "~/env";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { PanelLayoutControls } from "../chat/PanelLayoutControls";
 import { PageEmptyState } from "../PageEmptyState";
 import { Badge } from "../ui/badge";
@@ -233,9 +233,9 @@ function AlertCard({
   // An open deploy-ok is a deploy still in progress, not a problem.
   const deploying = alert.status === "open" && alert.type === "deploy-ok";
   const open = alert.status === "open" && !deploying;
-  const opened = formatRelativeTimeLabel(alert.openedAt, now, resolve);
+  const opened = formatRelativeTimeLabel(alert.openedAt, resolve, now);
   const resolved = alert.resolvedAt
-    ? formatRelativeTimeLabel(alert.resolvedAt, now, resolve)
+    ? formatRelativeTimeLabel(alert.resolvedAt, resolve, now)
     : null;
 
   return (

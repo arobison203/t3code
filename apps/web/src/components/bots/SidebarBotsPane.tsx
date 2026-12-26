@@ -12,7 +12,7 @@ import { SortableContext, useSortable } from "@dnd-kit/sortable";
 import type { Bot, DepartmentLayout } from "@garage/protocol";
 import { useParams } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -53,7 +53,7 @@ import { isBotMuted, withBotMuted } from "~/bots/notifyRules";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn, randomUUID } from "~/lib/utils";
-import { formatRelativeTime } from "~/timestampFormat";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { markdownPlainText } from "../chat/timelineMinimapItems";
 import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
 import { draftPenClassName, draftSurfaceClassName } from "../sidebar/SidebarThreadRow";
@@ -639,9 +639,7 @@ function DepartmentHeader(props: {
 function CompactTime({ timestamp }: { timestamp: string }) {
   const nowMinute = useNowMinute();
   const resolve = useMessages();
-  const parts = formatRelativeTime(timestamp, Date.parse(`${nowMinute}:00.000Z`), resolve);
-  if (parts === null) return null;
-  return parts.suffix === null ? resolve(msg({ context: "relative time" })`now`) : parts.value;
+  return formatCompactRelativeTime(timestamp, resolve, Date.parse(`${nowMinute}:00.000Z`)) || null;
 }
 
 /** What a bot waits on across its conversations, as a primitive so rows re-render only on change. */

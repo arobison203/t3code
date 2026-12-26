@@ -16,7 +16,8 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { formatContextWindowTokens } from "~/lib/contextWindow";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import { formatRelativeTimeLabel, formatUpcomingTimestamp } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { formatUpcomingTimestamp } from "~/timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
@@ -116,7 +117,7 @@ function useRunDetail() {
   const locale = useFormattingLocale();
   return (run: Run) =>
     [
-      run.startedAt ? formatRelativeTimeLabel(run.startedAt, now, m) : null,
+      run.startedAt ? formatRelativeTimeLabel(run.startedAt, m, now) : null,
       run.kind === "cron" ? gt`Scheduled` : gt`Webhook`,
       OK_STATUSES.has(run.status) ? null : run.status,
       run.toolCalls === 1
@@ -210,8 +211,8 @@ export function CronJobList({ jobs }: { jobs: ReadonlyArray<CronJob> }) {
                 {job.lastRunAt ? (
                   <p className="text-muted-foreground">
                     {job.lastStatus
-                      ? gt`Last ran ${{ time: formatRelativeTimeLabel(job.lastRunAt, now, m) }}, ${{ status: job.lastStatus }}`
-                      : gt`Last ran ${{ time: formatRelativeTimeLabel(job.lastRunAt, now, m) }}`}
+                      ? gt`Last ran ${{ time: formatRelativeTimeLabel(job.lastRunAt, m, now) }}, ${{ status: job.lastStatus }}`
+                      : gt`Last ran ${{ time: formatRelativeTimeLabel(job.lastRunAt, m, now) }}`}
                   </p>
                 ) : null}
                 {job.lastError ? (
